@@ -101,3 +101,27 @@ def test_api_corridors_scenarios_and_condense_webhook() -> None:
         hist = client.get("/api/routes/history")
         assert hist.status_code == 200
         assert any(r["origin"] == "Nashik" for r in hist.json()["routes"])
+
+
+def test_root_condense_entrypoint_health_and_transform() -> None:
+    from main import app as root_app
+
+    with TestClient(root_app) as client:
+        h = client.get("/health")
+        assert h.status_code == 200
+        assert h.json()["status"] == "ok"
+
+        t = client.post(
+            "/transform",
+            json={
+                "key": "ST-01-C1",
+                "value": {
+                    "event_id": "ENTRY-HB-1",
+                    "event_type": "HEARTBEAT",
+                    "station_id": "ST-01",
+                    "connector_id": "ST-01-C1",
+                },
+            },
+        )
+        assert t.status_code == 200
+        assert t.json()["count"] >= 1

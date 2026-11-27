@@ -1,0 +1,9 @@
+[project]
+name = "chargeproof"
+version = "1.0.0"
+description = "Vehicle-verified EV charging feasibility engine for Condense Configure 2026"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

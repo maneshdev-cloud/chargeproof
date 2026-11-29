@@ -26,6 +26,7 @@ from chargeproof_engine.evaluation import run_simulated_benchmark  # noqa: E402
 from chargeproof_engine.routing import (  # noqa: E402
     fetch_real_road_route,
     geocode_nominatim,
+    point_to_polyline_metrics,
     reverse_geocode_nominatim,
     search_locations_osm,
     search_places_along_route_google,
@@ -45,12 +46,18 @@ class StreamRuntime:
         self.sim = TelemetrySimulator(seed=2026, corridor_id="mumbai-pune")
         self.mode: str = "local"
         self.sim_running: bool = True
-        self.start_soc: float = 22.0
-        self.battery_kwh: float = 50.0
+        self.start_soc: float = 75.0
+        self.battery_kwh: float = 40.0
         self.vehicle_max_kw: float = 60.0
+        self.has_vehicle_specs: bool = False
         self.target_stop_soc: float = 80.0
         self.preferred_station_ids: list[str] = []
         self.selected_stop_ids: list[str] = []
+        self.avoid_highways: bool = False
+        self.avoid_tolls: bool = False
+        self.departure_offset_min: int = 0
+        self.custom_waypoints: list[dict[str, Any]] = []
+        self._base_polyline: list[list[float]] = []
         self.google_maps_api_key: str | None = os.getenv("GOOGLE_MAPS_API_KEY", "").strip() or None
         self.route_data: dict[str, Any] = {
             "polyline": [],
@@ -191,27 +198,64 @@ class StreamRuntime:
             return CITY_COORDS[key]
         return None
 
+    def _resolved_custom_waypoint_coords(self) -> list[tuple[float, float]]:
+        out: list[tuple[float, float]] = []
+        for wp in self.custom_waypoints:
+            lat = wp.get("lat")
+            lon = wp.get("lon")
+            if lat is not None and lon is not None:
+                out.append((float(lat), float(lon)))
+            elif wp.get("label"):
+                coords = self._resolve_endpoint_coords(str(wp["label"]), None)
+                if coords:
+                    wp["lat"] = coords[0]
+                    wp["lon"] = coords[1]
+                    out.append(coords)
+        return out
+
     def _recompute_route_geometry(self) -> None:
         c = self.sim.corridor
         o_coords = (float(c["origin_lat"]), float(c["origin_lon"]))
         d_coords = (float(c["dest_lat"]), float(c["dest_lon"]))
-        wp_coords: list[tuple[float, float]] = []
+        custom_wps = self._resolved_custom_waypoint_coords()
+        stop_wps: list[tuple[float, float, float]] = []
+
+        ref_poly = self._base_polyline if len(self._base_polyline) >= 2 else []
+
+        def _along_km(lat: float, lon: float, fallback_km: float = 0.0) -> float:
+            if len(ref_poly) >= 2:
+                return point_to_polyline_metrics(lat, lon, ref_poly)[1]
+            # Approximate progress ratio from origin distance if no reference polyline yet
+            dlat = lat - o_coords[0]
+            dlon = lon - o_coords[1]
+            return fallback_km if fallback_km > 0 else (dlat * dlat + dlon * dlon) ** 0.5 * 111.0
+
+        for lat, lon in custom_wps:
+            stop_wps.append((_along_km(lat, lon), lat, lon))
+
         if self.selected_stop_ids:
             selected_set = set(self.selected_stop_ids)
-            ordered = sorted(self.engine.stations.values(), key=lambda s: s.km_from_origin)
-            for st in ordered:
+            for st in self.engine.stations.values():
                 if st.station_id in selected_set:
-                    wp_coords.append((st.lat, st.lon))
+                    stop_wps.append((_along_km(st.lat, st.lon, st.km_from_origin), st.lat, st.lon))
             for ext in self.external_chargers:
                 if ext.get("place_id") in selected_set:
-                    wp_coords.append((float(ext["lat"]), float(ext["lon"])))
+                    elat, elon = float(ext["lat"]), float(ext["lon"])
+                    stop_wps.append((_along_km(elat, elon), elat, elon))
+
+        stop_wps.sort(key=lambda item: item[0])
+        wp_coords = [(item[1], item[2]) for item in stop_wps]
 
         self.route_data = fetch_real_road_route(
             o_coords,
             d_coords,
             waypoint_coords=wp_coords,
             google_api_key=self.google_maps_api_key,
+            avoid_highways=self.avoid_highways,
+            avoid_tolls=self.avoid_tolls,
         )
+        if not wp_coords and self.route_data.get("polyline"):
+            self._base_polyline = list(self.route_data["polyline"])
         if self.google_maps_api_key and not wp_coords and not self.external_chargers:
             self.external_chargers = search_places_along_route_google(
                 encoded_polyline=self.route_data.get("encoded_polyline", ""),
@@ -237,12 +281,35 @@ class StreamRuntime:
         resolved_d = dest_coords
         base_polyline: list[list[float]] | None = None
         is_preset = bool(corridor_id and corridor_id in PRESET_CORRIDORS and resolved_o is None and resolved_d is None)
-        if not is_preset and origin and destination:
+        custom_wps = self._resolved_custom_waypoint_coords()
+        needs_dynamic_route = bool(self.avoid_highways or self.avoid_tolls or custom_wps)
+
+        if is_preset and needs_dynamic_route and corridor_id:
+            preset_data = PRESET_CORRIDORS[corridor_id]
+            origin = preset_data["origin"]
+            destination = preset_data["destination"]
+            resolved_o = (float(preset_data["origin_lat"]), float(preset_data["origin_lon"]))
+            resolved_d = (float(preset_data["dest_lat"]), float(preset_data["dest_lon"]))
+            base_route = fetch_real_road_route(
+                resolved_o,
+                resolved_d,
+                waypoint_coords=custom_wps,
+                google_api_key=self.google_maps_api_key,
+                avoid_highways=self.avoid_highways,
+                avoid_tolls=self.avoid_tolls,
+            )
+            base_polyline = base_route.get("polyline")
+        elif not is_preset and origin and destination:
             resolved_o = self._resolve_endpoint_coords(origin, resolved_o)
             resolved_d = self._resolve_endpoint_coords(destination, resolved_d)
             if resolved_o and resolved_d:
                 base_route = fetch_real_road_route(
-                    resolved_o, resolved_d, google_api_key=self.google_maps_api_key
+                    resolved_o,
+                    resolved_d,
+                    waypoint_coords=custom_wps,
+                    google_api_key=self.google_maps_api_key,
+                    avoid_highways=self.avoid_highways,
+                    avoid_tolls=self.avoid_tolls,
                 )
                 base_polyline = base_route.get("polyline")
 
@@ -255,6 +322,7 @@ class StreamRuntime:
             dest_coords=resolved_d,
             route_polyline=base_polyline,
         )
+        self._base_polyline = list(base_polyline) if base_polyline else []
         self.recent_stream.clear()
         now = time.time()
         for ev in self.sim.build_bootstrap_events(now_ts=now):
@@ -344,6 +412,11 @@ class StreamRuntime:
         snap["sim_running"] = self.sim_running
         snap["preferred_station_ids"] = list(self.preferred_station_ids)
         snap["selected_stop_ids"] = list(self.selected_stop_ids)
+        snap["avoid_highways"] = self.avoid_highways
+        snap["avoid_tolls"] = self.avoid_tolls
+        snap["departure_offset_min"] = self.departure_offset_min
+        snap["has_vehicle_specs"] = self.has_vehicle_specs
+        snap["custom_waypoints"] = list(self.custom_waypoints)
         snap["route_geometry"] = self.route_data.get("polyline", [])
         snap["route_source"] = self.route_data.get("source", "osrm")
         snap["gmaps_api_enabled"] = bool(self.google_maps_api_key)
@@ -374,6 +447,8 @@ class StreamRuntime:
             route_distance_km=self.route_data.get("distance_km"),
             route_duration_min=self.route_data.get("duration_min"),
             external_chargers=self.external_chargers,
+            custom_waypoints=self.custom_waypoints,
+            departure_offset_min=self.departure_offset_min,
         )
         snap["route_history"] = self.get_route_history(8)
         snap["recent_stream"] = list(self.recent_stream)[:25]
@@ -452,8 +527,13 @@ class CorridorRequest(BaseModel):
     start_soc: float | None = None
     battery_kwh: float | None = None
     vehicle_max_kw: float | None = None
+    has_vehicle_specs: bool | None = None
     preferred_station_ids: list[str] | None = None
     selected_stop_ids: list[str] | None = None
+    waypoints: list[dict[str, Any]] | None = None
+    avoid_highways: bool | None = None
+    avoid_tolls: bool | None = None
+    departure_offset_min: int | None = None
     google_maps_api_key: str | None = None
 
 
@@ -497,14 +577,37 @@ def get_state() -> dict[str, Any]:
 @app.post("/api/corridor")
 async def switch_corridor(body: CorridorRequest) -> dict[str, Any]:
     async with runtime._lock:
+        if body.has_vehicle_specs is not None:
+            runtime.has_vehicle_specs = bool(body.has_vehicle_specs)
+        else:
+            runtime.has_vehicle_specs = (body.start_soc is not None or body.battery_kwh is not None)
+
         if body.start_soc is not None:
-            runtime.start_soc = max(5.0, min(95.0, body.start_soc))
+            runtime.start_soc = max(5.0, min(100.0, body.start_soc))
+        elif not runtime.has_vehicle_specs:
+            runtime.start_soc = 75.0
+
         if body.battery_kwh is not None:
             runtime.battery_kwh = max(12.0, min(160.0, body.battery_kwh))
+        elif not runtime.has_vehicle_specs:
+            runtime.battery_kwh = 40.0
+
         if body.vehicle_max_kw is not None:
             runtime.vehicle_max_kw = max(7.0, min(300.0, body.vehicle_max_kw))
+        elif not runtime.has_vehicle_specs:
+            runtime.vehicle_max_kw = 60.0
         if body.preferred_station_ids is not None:
             runtime.preferred_station_ids = list(dict.fromkeys(body.preferred_station_ids))
+        if body.avoid_highways is not None:
+            runtime.avoid_highways = bool(body.avoid_highways)
+        if body.avoid_tolls is not None:
+            runtime.avoid_tolls = bool(body.avoid_tolls)
+        if body.departure_offset_min is not None:
+            runtime.departure_offset_min = max(0, min(720, int(body.departure_offset_min)))
+        if body.waypoints is not None:
+            runtime.custom_waypoints = [w for w in body.waypoints if isinstance(w, dict) and (w.get("label") or (w.get("lat") is not None and w.get("lon") is not None))]
+        elif body.corridor_id or body.origin:
+            runtime.custom_waypoints = []
         if body.google_maps_api_key:
             runtime.google_maps_api_key = body.google_maps_api_key.strip() or None
 
@@ -521,7 +624,7 @@ async def switch_corridor(body: CorridorRequest) -> dict[str, Any]:
         )
         if body.selected_stop_ids is not None:
             runtime.selected_stop_ids = list(dict.fromkeys(body.selected_stop_ids))
-            runtime._recompute_route_geometry()
+            await asyncio.to_thread(runtime._recompute_route_geometry)
         state = runtime.full_state()
         runtime._record_route_history(runtime.sim.corridor, state["trip_plan"])
         state["route_history"] = runtime.get_route_history(8)
@@ -541,7 +644,7 @@ async def update_route_stops(body: RouteStopsRequest) -> dict[str, Any]:
                 runtime.selected_stop_ids = [x for x in runtime.selected_stop_ids if x != sid]
             else:
                 runtime.selected_stop_ids.append(sid)
-        runtime._recompute_route_geometry()
+        await asyncio.to_thread(runtime._recompute_route_geometry)
         state = runtime.full_state()
     await runtime.broadcast()
     return {"selected_stop_ids": runtime.selected_stop_ids, "state": state}

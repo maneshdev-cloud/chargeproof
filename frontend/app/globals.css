@@ -37,6 +37,14 @@ h1, h2, h3, .font-display {
   max-height: none !important;
 }
 
+.leaflet-dark-tiles {
+  filter: brightness(1.06) contrast(1.06) saturate(1.08);
+}
+
+.leaflet-dark-invert {
+  filter: invert(92%) hue-rotate(180deg) brightness(0.94) contrast(0.92) saturate(0.72);
+}
+
 .leaflet-voyager-tiles {
   filter: brightness(0.96) contrast(1.04) saturate(0.95);
 }
@@ -61,4 +69,23 @@ h1, h2, h3, .font-display {
 
 .leaflet-tooltip-top::before {
   border-top-color: rgba(63, 63, 70, 0.9) !important;
+}
+
+/* Subtle dark scrollbars for Apple Maps style sidebars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.22);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.38);
 }

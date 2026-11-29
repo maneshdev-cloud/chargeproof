@@ -57,8 +57,8 @@ _ADMIN_CENTROID_TYPES = {
 }
 
 
-def decode_polyline(encoded: str) -> list[list[float]]:
-    """Decode an encoded Google/OSRM polyline string into [[lat, lon], ...]."""
+def decode_polyline(encoded: str, precision: float = 1e5) -> list[list[float]]:
+    """Decode an encoded Google/OSRM/Valhalla polyline string into [[lat, lon], ...]."""
     coords: list[list[float]] = []
     index = 0
     lat = 0
@@ -81,7 +81,7 @@ def decode_polyline(encoded: str) -> list[list[float]]:
                 lng += delta
             else:
                 lat += delta
-        coords.append([round(lat / 1e5, 6), round(lng / 1e5, 6)])
+        coords.append([round(lat / precision, 6), round(lng / precision, 6)])
     return coords
 
 
@@ -431,10 +431,14 @@ def fetch_real_road_route(
     waypoint_coords: list[tuple[float, float]] | None = None,
     google_api_key: str | None = None,
     allow_network: bool = True,
+    avoid_highways: bool = False,
+    avoid_tolls: bool = False,
 ) -> dict[str, Any]:
-    """Calculate the actual road polyline via Google Routes API (if key set) or OSRM."""
+    """Calculate the actual road polyline via Google Routes v2, Valhalla (avoid filters), or OSRM."""
     wps = waypoint_coords or []
-    cache_key = json.dumps([origin_coords, dest_coords, wps, bool(google_api_key)])
+    cache_key = json.dumps(
+        [origin_coords, dest_coords, wps, bool(google_api_key), bool(avoid_highways), bool(avoid_tolls)]
+    )
     if cache_key in _ROUTE_CACHE:
         return _ROUTE_CACHE[cache_key]
 
@@ -449,6 +453,11 @@ def fetch_real_road_route(
                 "polylineQuality": "OVERVIEW",
                 "units": "METRIC",
             }
+            if avoid_highways or avoid_tolls:
+                body["routeModifiers"] = {
+                    "avoidHighways": bool(avoid_highways),
+                    "avoidTolls": bool(avoid_tolls),
+                }
             if wps:
                 body["intermediates"] = [
                     {"location": {"latLng": {"latitude": w[0], "longitude": w[1]}}, "via": False} for w in wps
@@ -475,6 +484,55 @@ def fetch_real_road_route(
                     "distance_km": round(float(route.get("distanceMeters", 0)) / 1000.0, 1),
                     "duration_min": round(_parse_duration_sec(route.get("duration", "0s")) / 60.0, 0),
                     "source": "google_routes",
+                }
+                _ROUTE_CACHE[cache_key] = res
+                return res
+        except Exception:
+            pass
+
+    if allow_network and (avoid_highways or avoid_tolls):
+        try:
+            all_pts = [origin_coords, *wps, dest_coords]
+            auto_opts: dict[str, Any] = {}
+            if avoid_highways:
+                auto_opts["use_highways"] = 0.0
+            if avoid_tolls:
+                auto_opts["use_tolls"] = 0.0
+            val_body = {
+                "locations": [{"lat": float(pt[0]), "lon": float(pt[1])} for pt in all_pts],
+                "costing": "auto",
+                "costing_options": {"auto": auto_opts},
+                "directions_options": {"units": "kilometers"},
+            }
+            req = urllib.request.Request(
+                "https://valhalla1.openstreetmap.de/route",
+                data=json.dumps(val_body).encode("utf-8"),
+                headers={"Content-Type": "application/json", "User-Agent": "ChargeProof-EV-Planner/1.0"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=6.5) as resp:
+                vdata = json.loads(resp.read())
+            trip = vdata.get("trip", {})
+            legs = trip.get("legs", [])
+            merged_pts: list[list[float]] = []
+            for leg in legs:
+                shp = leg.get("shape", "")
+                if not shp:
+                    continue
+                decoded_leg = decode_polyline(shp, precision=1e6)
+                if merged_pts and decoded_leg:
+                    merged_pts.extend(decoded_leg[1:])
+                else:
+                    merged_pts.extend(decoded_leg)
+            if len(merged_pts) >= 2:
+                sampled = downsample_polyline(merged_pts, 1200)
+                summary = trip.get("summary", {})
+                res = {
+                    "polyline": sampled,
+                    "encoded_polyline": encode_polyline(sampled),
+                    "distance_km": round(float(summary.get("length", 0.0)), 1),
+                    "duration_min": round(float(summary.get("time", 0.0)) / 60.0, 0),
+                    "source": "valhalla_avoid",
                 }
                 _ROUTE_CACHE[cache_key] = res
                 return res

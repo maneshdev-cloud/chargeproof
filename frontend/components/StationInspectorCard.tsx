@@ -1,6 +1,15 @@
 "use client";
 
 import React, { useState } from "react";
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  Bookmark,
+  Check,
+  Plus,
+  X,
+  Zap,
+} from "lucide-react";
 import { estimateStationArrival } from "@/lib/range";
 import {
   ConnectorReadiness,
@@ -41,12 +50,12 @@ export function StationInspectorCard({
   if (!hasPlannedRoute || !station) {
     return (
       <div className="flex h-full min-h-[420px] lg:min-h-[490px] flex-col items-center justify-center rounded-2xl border border-zinc-800/90 bg-zinc-950/90 p-6 text-center shadow-xl">
-        <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-900 text-lg text-emerald-300">
-          ⚡
+        <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-emerald-400/35 bg-emerald-500/15 text-emerald-300">
+          <Zap className="h-5 w-5" strokeWidth={2.2} />
         </div>
         <h3 className="text-base font-semibold text-white">Verified Charger Details</h3>
         <p className="mt-1.5 max-w-xs text-xs leading-relaxed text-zinc-400">
-          Plan a route on the top bar, then click any stop inside Charge Zone to inspect its 4-signal verification, required app, and live ₹ fare calculator.
+          Plan a route in Directions on the left, then click any charger on the map or route list to inspect its 4-signal verification, required app, and live ₹ fare calculator.
         </p>
       </div>
     );
@@ -110,13 +119,19 @@ export function StationInspectorCard({
               type="button"
               onClick={() => onTogglePreferred(station.station_id)}
               title="Bookmark as preferred charger"
-              className={`rounded-lg border px-2 py-0.5 text-xs font-medium transition ${
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
                 preferredStationIds.includes(station.station_id)
                   ? "border-amber-400/60 bg-amber-500/15 text-amber-200"
-                  : "border-zinc-700 bg-zinc-900 text-zinc-400 hover:text-zinc-200"
+                  : "border-white/15 bg-zinc-900 text-zinc-300 hover:border-white/30 hover:text-white"
               }`}
             >
-              {preferredStationIds.includes(station.station_id) ? "★ Saved" : "☆ Save"}
+              <Bookmark
+                className={`h-3 w-3 ${
+                  preferredStationIds.includes(station.station_id) ? "fill-amber-300 text-amber-300" : ""
+                }`}
+                strokeWidth={2}
+              />
+              <span>{preferredStationIds.includes(station.station_id) ? "Saved" : "Save"}</span>
             </button>
             {primary && (
               <span
@@ -132,24 +147,33 @@ export function StationInspectorCard({
 
         {/* Explicit Route Stop Control + Navigate Link */}
         <div className="mt-2.5 flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => onToggleRouteStop(station.station_id)}
-            className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
-              isAddedStop
-                ? "border-emerald-400 bg-emerald-500 text-zinc-950 hover:bg-emerald-400"
-                : "border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
-            }`}
-          >
-            {isAddedStop ? "✓ Added to Route (Remove)" : "+ Add to Route"}
-          </button>
+          {isAddedStop ? (
+            <button
+              type="button"
+              onClick={() => onToggleRouteStop(station.station_id)}
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-rose-400/55 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25"
+            >
+              <X className="h-3.5 w-3.5" strokeWidth={2.5} />
+              <span>Cancel Stop</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onToggleRouteStop(station.station_id)}
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-emerald-400/50 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
+            >
+              <Plus className="h-3.5 w-3.5" strokeWidth={2.5} />
+              <span>Add to Route</span>
+            </button>
+          )}
           <a
             href={`https://www.google.com/maps/dir/?api=1&destination=${station.lat},${station.lon}&travelmode=driving&dir_action=navigate`}
             target="_blank"
             rel="noopener noreferrer"
-            className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/25"
+            className="inline-flex items-center gap-1 rounded-lg border border-sky-400/45 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-200 transition hover:border-sky-300/70 hover:bg-sky-500/25"
           >
-            Navigate to Charger ↗
+            <span>Navigate to Charger</span>
+            <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={2.2} />
           </a>
         </div>
 
@@ -194,7 +218,11 @@ export function StationInspectorCard({
             >
               <div className="flex items-center justify-between text-xs font-semibold">
                 <span>{label}</span>
-                <span>{ok ? "✓" : "✕"}</span>
+                {ok ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-300" strokeWidth={2.5} />
+                ) : (
+                  <X className="h-3.5 w-3.5 text-rose-300" strokeWidth={2.5} />
+                )}
               </div>
               <p className="mt-0.5 text-[11px] font-medium tabular-nums opacity-85">{detail}</p>
             </div>
@@ -217,12 +245,14 @@ export function StationInspectorCard({
           <div className="mt-1.5 flex items-center justify-between">
             <span className="text-zinc-400">Wallet Rule</span>
             {station.supports_upi_roaming ? (
-              <span className="font-semibold text-emerald-300">
-                ✓ Direct UPI / Unified Pass (₹0 trapped)
+              <span className="inline-flex items-center gap-1 font-semibold text-emerald-300">
+                <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
+                <span>Direct UPI / Unified Pass (₹0 trapped)</span>
               </span>
             ) : (
-              <span className="font-semibold text-amber-300">
-                ⚠ Min ₹{station.min_wallet_preload_inr} wallet preload
+              <span className="inline-flex items-center gap-1 font-semibold text-amber-300">
+                <AlertTriangle className="h-3.5 w-3.5" strokeWidth={2.2} />
+                <span>Min ₹{station.min_wallet_preload_inr} wallet preload</span>
               </span>
             )}
           </div>

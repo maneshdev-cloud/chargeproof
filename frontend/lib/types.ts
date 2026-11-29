@@ -163,6 +163,7 @@ export interface TripPlan {
   effective_range_km: number;
   weather: string;
   start_soc: number;
+  dest_arrival_soc_pct?: number;
   battery_kwh: number;
   selected_stop_ids?: string[];
   pit_stops_count: number;
@@ -333,6 +334,11 @@ export interface RuntimeState {
   route_geometry?: [number, number][];
   route_source?: string;
   selected_stop_ids?: string[];
+  avoid_highways?: boolean;
+  avoid_tolls?: boolean;
+  departure_offset_min?: number;
+  has_vehicle_specs?: boolean;
+  custom_waypoints?: { label: string; lat?: number; lon?: number }[];
   gmaps_api_enabled?: boolean;
   route_history?: RouteHistoryItem[];
   preferred_station_ids?: string[];

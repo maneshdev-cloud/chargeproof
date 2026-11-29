@@ -1,30 +1,40 @@
 import L from "leaflet";
 
-/**
- * Shared Leaflet tile attachment using CARTO Basemaps authenticated Voyager URL
- * (configured via NEXT_PUBLIC_CARTO_TILE_KEY in .env.local), with OSM fallback.
- */
-export function attachChargeProofTiles(map: L.Map): void {
-  const cartoKey = process.env.NEXT_PUBLIC_CARTO_TILE_KEY?.trim() ?? "";
-  const cartoUrl = cartoKey
-    ? `https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key=${encodeURIComponent(cartoKey)}`
-    : "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+export type MapTileTheme = "dark" | "light";
 
-  const primary = L.tileLayer(cartoUrl, {
+/**
+ * Shared Leaflet tile attachment supporting dark mode (default CARTO Dark Matter)
+ * and light mode (CARTO Voyager), with OSM fallback.
+ */
+export function attachChargeProofTiles(
+  map: L.Map,
+  theme: MapTileTheme = "light"
+): L.TileLayer {
+  const cartoKey = process.env.NEXT_PUBLIC_CARTO_TILE_KEY?.trim() ?? "";
+  const stylePath = theme === "dark" ? "rastertiles/dark_all" : "rastertiles/voyager";
+  const tileClass = theme === "dark" ? "leaflet-dark-tiles" : "leaflet-voyager-tiles";
+  const fallbackClass = theme === "dark" ? "leaflet-dark-invert" : "leaflet-voyager-tiles";
+
+  const cartoUrl = cartoKey
+    ? `https://basemaps.cartocdn.com/${stylePath}/{z}/{x}/{y}.png?key=${encodeURIComponent(cartoKey)}`
+    : `https://basemaps.cartocdn.com/${stylePath}/{z}/{x}/{y}.png`;
+
+  let activeLayer = L.tileLayer(cartoUrl, {
     maxZoom: 18,
-    className: "leaflet-voyager-tiles",
+    className: tileClass,
   });
 
   let fallbackAdded = false;
-  primary.on("tileerror", () => {
+  activeLayer.on("tileerror", () => {
     if (fallbackAdded) return;
     fallbackAdded = true;
-    map.removeLayer(primary);
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    map.removeLayer(activeLayer);
+    activeLayer = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 18,
-      className: "leaflet-voyager-tiles",
+      className: fallbackClass,
     }).addTo(map);
   });
 
-  primary.addTo(map);
+  activeLayer.addTo(map);
+  return activeLayer;
 }

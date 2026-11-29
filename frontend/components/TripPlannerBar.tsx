@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import { ArrowLeftRight, ChevronDown, Crosshair, History, Navigation } from "lucide-react";
+import { ModularCheckbox } from "@/components/ModularCheckbox";
 import { EvModelSpec, INDIA_EV_CATALOG } from "@/lib/evCatalog";
 import { INDIAN_EV_CITIES } from "@/lib/indianCities";
 import { CorridorInfo, RouteHistoryItem } from "@/lib/types";
@@ -283,19 +285,21 @@ export function TripPlannerBar({
     e.preventDefault();
     const o = origin.trim();
     const d = destination.trim();
-    const soc = Number(startSocStr);
-    const kwh = Number(batteryKwhStr);
+    const rawSoc = startSocStr.trim();
+    const rawKwh = batteryKwhStr.trim();
+    const soc = rawSoc ? Number(rawSoc) : 75;
+    const kwh = rawKwh ? Number(rawKwh) : 40;
 
     if (!o || !d) {
       setFormHint("Please select both a starting location and destination.");
       return;
     }
-    if (!startSocStr || Number.isNaN(soc) || soc < 5 || soc > 100) {
-      setFormHint("Please enter your current battery percentage (5–100%).");
+    if (rawSoc && (Number.isNaN(soc) || soc < 5 || soc > 100)) {
+      setFormHint("Battery percentage must be between 5% and 100%.");
       return;
     }
-    if (!batteryKwhStr || Number.isNaN(kwh) || kwh < 12 || kwh > 160) {
-      setFormHint("Please select your EV variant or enter your EV pack capacity (kWh).");
+    if (rawKwh && (Number.isNaN(kwh) || kwh < 12 || kwh > 160)) {
+      setFormHint("EV pack capacity must be between 12 and 160 kWh.");
       return;
     }
     setFormHint(null);
@@ -313,7 +317,9 @@ export function TripPlannerBar({
       vehicleMaxKw,
       evLabel: selectedModel
         ? `${selectedModel.brand} ${selectedModel.model} (${variantObj?.batteryKwh ?? kwh} kWh)`
-        : `${kwh} kWh EV`,
+        : rawKwh
+        ? `${kwh} kWh EV`
+        : "Standard EV (40 kWh)",
     });
   };
 
@@ -356,9 +362,9 @@ export function TripPlannerBar({
                 setOpenDropdown((cur) => (cur === "origin" ? null : "origin"));
               }}
               aria-label="Toggle From location dropdown"
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-zinc-400 hover:text-zinc-200"
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-200"
             >
-              ▾
+              <ChevronDown className="h-3.5 w-3.5" strokeWidth={2.2} />
             </button>
           </div>
 
@@ -372,7 +378,7 @@ export function TripPlannerBar({
                 }}
                 className="mb-1 flex w-full items-center gap-2 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-2 text-left text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20"
               >
-                <span>📍</span>
+                <Navigation className="h-3.5 w-3.5" strokeWidth={2.2} />
                 <span>{gpsBusy ? "Fetching GPS coordinates…" : "Your location (Use current GPS)"}</span>
               </button>
               {onRequestMapPick && (
@@ -385,7 +391,7 @@ export function TripPlannerBar({
                   }}
                   className="mb-1 flex w-full items-center gap-2 rounded-lg border border-sky-500/35 bg-sky-500/10 px-2.5 py-1.5 text-left text-xs font-medium text-sky-200 hover:bg-sky-500/20"
                 >
-                  <span>🎯</span>
+                  <Crosshair className="h-3.5 w-3.5" strokeWidth={2.2} />
                   <span>Pin Start (A) on map</span>
                 </button>
               )}
@@ -422,9 +428,9 @@ export function TripPlannerBar({
               disabled={!origin.trim() && !destination.trim()}
               title="Swap origin and destination"
               aria-label="Swap origin and destination"
-              className="flex h-[38px] w-full items-center justify-center rounded-xl border border-zinc-700 bg-zinc-900 px-2.5 text-sm font-semibold text-zinc-300 transition hover:border-emerald-400/70 hover:text-emerald-200 disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex h-[38px] w-full items-center justify-center rounded-xl border border-zinc-700 bg-zinc-900 px-2.5 text-zinc-300 transition hover:border-emerald-400/70 hover:text-emerald-200 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              ⇄
+              <ArrowLeftRight className="h-4 w-4" strokeWidth={2} />
             </button>
           </div>
 
@@ -456,9 +462,9 @@ export function TripPlannerBar({
                 setOpenDropdown((cur) => (cur === "dest" ? null : "dest"));
               }}
               aria-label="Toggle Destination dropdown"
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-zinc-400 hover:text-zinc-200"
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-200"
             >
-              ▾
+              <ChevronDown className="h-3.5 w-3.5" strokeWidth={2.2} />
             </button>
           </div>
 
@@ -474,7 +480,7 @@ export function TripPlannerBar({
                   }}
                   className="mb-1 flex w-full items-center gap-2 rounded-lg border border-sky-500/35 bg-sky-500/10 px-2.5 py-1.5 text-left text-xs font-medium text-sky-200 hover:bg-sky-500/20"
                 >
-                  <span>🎯</span>
+                  <Crosshair className="h-3.5 w-3.5" strokeWidth={2.2} />
                   <span>Pin Destination (B) on map</span>
                 </button>
               )}
@@ -647,15 +653,14 @@ export function TripPlannerBar({
           </div>
 
           {onToggleAutoMapsPopup && (
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/80 px-2.5 py-1 text-[11px] text-zinc-300 hover:border-sky-500/50">
-              <input
-                type="checkbox"
+            <div className="w-60">
+              <ModularCheckbox
                 checked={autoMapsPopup}
-                onChange={onToggleAutoMapsPopup}
-                className="accent-sky-400"
+                onChange={() => onToggleAutoMapsPopup()}
+                label="Google Maps handoff popup"
+                accent="cyan"
               />
-              <span>Auto Google Maps handoff popup</span>
-            </label>
+            </div>
           )}
         </div>
       )}
@@ -683,9 +688,10 @@ export function TripPlannerBar({
                   vehicleMaxKw,
                 });
               }}
-              className="rounded-md border border-zinc-800 bg-zinc-900/70 px-2 py-0.5 text-[11px] text-zinc-300 transition hover:border-emerald-500/50 hover:text-white"
+              className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900/70 px-2 py-0.5 text-[11px] text-zinc-300 transition hover:border-emerald-500/50 hover:text-white"
             >
-              ↺ {item.origin} → {item.destination} (₹{Math.round(item.total_fare_inr)})
+              <History className="h-3 w-3" strokeWidth={2} />
+              <span>{item.origin} → {item.destination} (₹{Math.round(item.total_fare_inr)})</span>
             </button>
           ))}
         </div>

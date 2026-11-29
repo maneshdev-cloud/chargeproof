@@ -983,6 +983,8 @@ class ChargeProofEngine:
         route_distance_km: float | None = None,
         route_duration_min: float | None = None,
         external_chargers: list[dict[str, Any]] | None = None,
+        custom_waypoints: list[dict[str, Any]] | None = None,
+        departure_offset_min: int = 0,
     ) -> dict[str, Any]:
         """Calculate direct/explicit-stop route metrics, discover along-route chargers, and quote fares."""
         now_ts = self.sim_clock_ts or time.time()
@@ -1130,12 +1132,17 @@ class ChargeProofEngine:
         total_charge_min = 0.0
         chargeproof_apps_needed: set[str] = set()
 
+        along_km_map: dict[str, float] = {
+            d["station_id"]: float(d["km_along_route"]) for d in discoverable_chargers
+        }
+
         def _append_stop_quote(chosen_st: StationInfo, chosen_conn: ConnectorEvidence, cur_km_ref: float, is_first: bool) -> float:
             nonlocal total_fare_inr, total_charge_min, total_trapped_avoided_inr
+            st_km = along_km_map.get(chosen_st.station_id, chosen_st.km_from_origin)
             arrival_soc = (
-                max(10.0, start_soc - ((chosen_st.km_from_origin - cur_km_ref) / full_range_km) * 100.0)
+                max(10.0, start_soc - (max(0.0, st_km - cur_km_ref) / full_range_km) * 100.0)
                 if is_first
-                else max(16.0, target_stop_soc - ((chosen_st.km_from_origin - cur_km_ref) / full_range_km) * 100.0)
+                else max(16.0, target_stop_soc - (max(0.0, st_km - cur_km_ref) / full_range_km) * 100.0)
             )
             delta_pct = max(15.0, target_stop_soc - arrival_soc)
             quote = compute_charge_quote(
@@ -1152,8 +1159,8 @@ class ChargeProofEngine:
             if not chosen_st.supports_upi_roaming:
                 total_trapped_avoided_inr += quote["trapped_wallet_inr"]
             eta_from_start = round(
-                (chosen_st.km_from_origin / avg_speed_kph) * 60.0
-                + delay_min * (chosen_st.km_from_origin / max(1.0, dist_km)),
+                (st_km / avg_speed_kph) * 60.0
+                + delay_min * (st_km / max(1.0, dist_km)),
                 0,
             )
             verified_stops.append(
@@ -1164,7 +1171,7 @@ class ChargeProofEngine:
                     "connector_id": chosen_conn.connector_id,
                     "lat": chosen_st.lat,
                     "lon": chosen_st.lon,
-                    "km_from_origin": round(chosen_st.km_from_origin, 1),
+                    "km_from_origin": round(st_km, 1),
                     "eta_from_start_min": eta_from_start,
                     "arrival_soc_pct": round(arrival_soc, 0),
                     "target_soc_pct": round(arrival_soc + delta_pct, 0),
@@ -1180,11 +1187,14 @@ class ChargeProofEngine:
                     **quote,
                 }
             )
-            return chosen_st.km_from_origin
+            return st_km
 
         cur_km = 0.0
         if explicit_mode:
-            chosen_ordered = [st for st in ordered_stations if st.station_id in explicit_set]
+            chosen_ordered = sorted(
+                [st for st in ordered_stations if st.station_id in explicit_set],
+                key=lambda s: along_km_map.get(s.station_id, s.km_from_origin),
+            )
             for st in chosen_ordered:
                 best = best_conn_for_station(st)
                 if best:
@@ -1236,24 +1246,46 @@ class ChargeProofEngine:
         deficit_kwh = max(0.0, total_trip_kwh - usable_start_kwh)
         verified_rates = [d["tariff_inr_per_kwh"] for d in discoverable_chargers if d["verified_available"]]
         avg_rate = sum(verified_rates) / len(verified_rates) if verified_rates else 20.0
-        est_trip_charge_kwh = round(deficit_kwh if deficit_kwh > 0 else min(total_trip_kwh, battery_kwh * 0.25), 1)
-        est_trip_fare_inr = round(deficit_kwh * avg_rate * (1.0 + GST_RATE), 0) if deficit_kwh > 0 else 0.0
-        if explicit_mode and not verified_stops:
-            total_fare_inr = est_trip_fare_inr
-            est_charge_min_forecast = round((deficit_kwh / max(15.0, min(vehicle_max_kw, 60.0))) * 60.0, 0) if deficit_kwh > 0 else 0.0
-            total_charge_min = est_charge_min_forecast
+        if explicit_mode and verified_stops:
+            est_trip_charge_kwh = round(sum(float(s.get("kwh_needed", 0.0)) for s in verified_stops), 1)
+            est_trip_fare_inr = round(total_fare_inr, 0)
+        else:
+            est_trip_charge_kwh = round(deficit_kwh if deficit_kwh > 0 else min(total_trip_kwh, battery_kwh * 0.25), 1)
+            est_trip_fare_inr = round(deficit_kwh * avg_rate * (1.0 + GST_RATE), 0) if deficit_kwh > 0 else 0.0
+            if explicit_mode and not verified_stops:
+                total_fare_inr = est_trip_fare_inr
+                est_charge_min_forecast = round((deficit_kwh / max(15.0, min(vehicle_max_kw, 60.0))) * 60.0, 0) if deficit_kwh > 0 else 0.0
+                total_charge_min = est_charge_min_forecast
 
         base_drive_min = (
             float(route_duration_min)
             if route_duration_min and route_duration_min > 0
             else (dist_km / avg_speed_kph) * 60.0
         )
-        drive_minutes = round(base_drive_min + delay_min, 0)
+        # Apply time-of-day departure traffic modifier cleanly when user sets departure window
+        dep_delay_factor = 1.0
+        if departure_offset_min >= 60:
+            dep_delay_factor = 0.94
+        elif departure_offset_min >= 15:
+            dep_delay_factor = 0.97
+        effective_delay_min = round(delay_min * dep_delay_factor, 0)
+        drive_minutes = round(base_drive_min * dep_delay_factor + effective_delay_min, 0)
         total_trip_minutes = round(drive_minutes + total_charge_min, 0)
+
+        # Compute estimated destination arrival SoC % cleanly from route energy vs selected charging stops
+        total_charged_kwh = sum(float(s.get("kwh_needed", 0.0)) for s in verified_stops)
+        start_energy_kwh = battery_kwh * (start_soc / 100.0)
+        raw_dest_arrival_soc = ((start_energy_kwh + total_charged_kwh - total_trip_kwh) / max(10.0, battery_kwh)) * 100.0
+        dest_arrival_soc_pct = round(max(-50.0, min(100.0, raw_dest_arrival_soc)), 0)
 
         origin_param = f"{origin_coords[0]},{origin_coords[1]}" if origin_coords else f"{origin_name}, India"
         dest_param = f"{dest_coords[0]},{dest_coords[1]}" if dest_coords else f"{dest_name}, India"
-        waypoints_param = [f"{s['lat']},{s['lon']}" for s in verified_stops]
+        wp_custom_params = [
+            f"{w['lat']},{w['lon']}"
+            for w in (custom_waypoints or [])
+            if w.get("lat") is not None and w.get("lon") is not None
+        ]
+        waypoints_param = wp_custom_params + [f"{s['lat']},{s['lon']}" for s in verified_stops]
         google_maps_url = build_google_maps_dir_url(
             destination=dest_param,
             origin=origin_param,
@@ -1280,6 +1312,7 @@ class ChargeProofEngine:
             "effective_range_km": round(full_range_km, 0),
             "weather": self.corridor_conditions.get("weather", "Clear"),
             "start_soc": round(start_soc, 0),
+            "dest_arrival_soc_pct": dest_arrival_soc_pct,
             "battery_kwh": round(battery_kwh, 1),
             "selected_stop_ids": list(selected_stop_ids or []),
             "pit_stops_count": len(verified_stops),

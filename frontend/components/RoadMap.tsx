@@ -2,13 +2,46 @@
 
 import L from "leaflet";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { attachChargeProofTiles } from "@/lib/leafletTiles";
+import {
+  BatteryCharging,
+  Flag,
+  Navigation,
+  Plus,
+  X,
+  Zap,
+} from "lucide-react";
+import { MapControls } from "@/components/MapControls";
+import { matchesSearchCategory, SearchCategory } from "@/components/SearchPanel";
+import { attachChargeProofTiles, MapTileTheme } from "@/lib/leafletTiles";
 import {
   CorridorInfo,
   DiscoverableCharger,
   TripPlan,
   TruthState,
 } from "@/lib/types";
+
+export interface LiveNavigationHudState {
+  active: boolean;
+  paused: boolean;
+  arrived: boolean;
+  chargingAt?: {
+    charger: DiscoverableCharger;
+    progressPct: number;
+    kwhAdded: number;
+    fareInr: number;
+    targetSoc: number;
+    remainingSec: number;
+  } | null;
+  vehiclePos: [number, number] | null;
+  headingDeg: number;
+  simSoc: number;
+  distanceCoveredKm: number;
+  remainingKm: number;
+  etaMinutes: number;
+  speedKph: number;
+  multiplier: number;
+  upcomingCharger: { charger: DiscoverableCharger; distKm: number } | null;
+}
 
 interface Props {
   hasPlannedRoute: boolean;
@@ -18,14 +51,27 @@ interface Props {
   routeSource?: string;
   discoverableChargers: DiscoverableCharger[];
   selectedStopIds: string[];
+  customWaypoints?: { label: string; lat?: number; lon?: number }[];
   gmapsApiEnabled?: boolean;
   selectedStationId: string | null;
   originAccuracyM?: number | null;
   pickingOnMap?: "origin" | "dest" | null;
+  drawerOpen: boolean;
+  searchQuery: string;
+  searchCategory: SearchCategory | null;
+  navState: LiveNavigationHudState;
   onCancelPick?: () => void;
   onMapPick?: (target: "origin" | "dest", lat: number, lon: number) => void;
   onSelectStation: (sid: string) => void;
+  onToggleRouteStop: (sid: string) => void;
   onSaveGmapsKey?: (apiKey: string) => Promise<void>;
+  onToggleNavPause: () => void;
+  onStopNav: () => void;
+  onRestartNav: () => void;
+  onChangeNavMultiplier: (m: number) => void;
+  onSimulateChargeAtUpcoming: () => void;
+  onCompleteChargingNow?: () => void;
+  onDismissUpcoming: () => void;
 }
 
 const STATE_HEX: Record<TruthState, string> = {
@@ -37,10 +83,14 @@ const STATE_HEX: Record<TruthState, string> = {
   UNAVAILABLE: "#64748b",
 };
 
-function fitMapToPath(map: L.Map, coords: [number, number][]) {
+function fitMapToPath(map: L.Map, coords: [number, number][], drawerOpen = true) {
   if (coords.length < 2) return;
   map.invalidateSize();
-  map.fitBounds(L.latLngBounds(coords), { padding: [56, 56], maxZoom: 13 });
+  map.fitBounds(L.latLngBounds(coords), {
+    paddingTopLeft: [drawerOpen ? 610 : 248, 68],
+    paddingBottomRight: [72, 128],
+    maxZoom: 13,
+  });
 }
 
 export default function RoadMap({
@@ -48,63 +98,68 @@ export default function RoadMap({
   corridor,
   tripPlan,
   routeGeometry,
-  routeSource = "osrm",
   discoverableChargers,
   selectedStopIds,
+  customWaypoints = [],
   gmapsApiEnabled = false,
   selectedStationId,
   originAccuracyM = null,
   pickingOnMap = null,
+  drawerOpen,
+  searchQuery,
+  searchCategory,
+  navState,
   onCancelPick,
   onMapPick,
   onSelectStation,
+  onToggleRouteStop,
   onSaveGmapsKey,
+  onToggleNavPause,
+  onStopNav,
+  onRestartNav,
+  onChangeNavMultiplier,
+  onSimulateChargeAtUpcoming,
+  onCompleteChargingNow,
+  onDismissUpcoming,
 }: Props) {
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
   const layerGroupRef = useRef<L.LayerGroup | null>(null);
+  const vehicleMarkerRef = useRef<L.Marker | null>(null);
   const lastBoundsKeyRef = useRef<string | null>(null);
+  const lastSearchKeyRef = useRef<string>("");
   const lastPathCoordsRef = useRef<[number, number][]>([]);
+
   const [mapZoom, setMapZoom] = useState<number>(5);
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [followVehicle, setFollowVehicle] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [mapTheme, setMapTheme] = useState<MapTileTheme>("light");
 
-  // Discovery Filter States
-  const [networkFilter, setNetworkFilter] = useState("ALL");
-  const [connectorFilter, setConnectorFilter] = useState("ALL");
-  const [minKwFilter, setMinKwFilter] = useState(0);
-  const [verifiedOnly, setVerifiedOnly] = useState(false);
-  const [maxDetourKm, setMaxDetourKm] = useState(999);
-  const [showKeyBox, setShowKeyBox] = useState(false);
-  const [keyInput, setKeyInput] = useState("");
-  const [savingKey, setSavingKey] = useState(false);
-
-  const networkOptions = useMemo(
-    () => Array.from(new Set(discoverableChargers.map((c) => c.operator))).sort(),
-    [discoverableChargers]
-  );
+  const searchActive = Boolean(searchCategory || searchQuery.trim().length > 0);
 
   const filteredChargers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     return discoverableChargers.filter((c) => {
-      if (networkFilter !== "ALL" && c.operator !== networkFilter) return false;
-      if (connectorFilter !== "ALL" && !c.connector_types.includes(connectorFilter)) return false;
-      if (minKwFilter > 0 && c.effective_kw < minKwFilter) return false;
-      if (verifiedOnly && !c.verified_available) return false;
-      if (maxDetourKm < 999 && c.detour_km > maxDetourKm) return false;
-      return true;
+      if (!matchesSearchCategory(c, searchCategory)) return false;
+      if (!q) return true;
+      const blob = `${c.station_name} ${c.operator} ${(c.amenities ?? []).join(" ")} ${c.connector_types.join(" ")}`.toLowerCase();
+      return blob.includes(q);
     });
-  }, [discoverableChargers, networkFilter, connectorFilter, minKwFilter, verifiedOnly, maxDetourKm]);
+  }, [discoverableChargers, searchQuery, searchCategory]);
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el || mapRef.current) return;
 
     const map = L.map(el, {
-      zoomControl: true,
+      zoomControl: false,
       attributionControl: false,
       preferCanvas: true,
     }).setView([20.5937, 78.9629], 5);
 
-    attachChargeProofTiles(map);
+    tileLayerRef.current = attachChargeProofTiles(map, "light");
     const handleZoom = () => setMapZoom(map.getZoom());
     map.on("zoomend", handleZoom);
 
@@ -114,7 +169,7 @@ export default function RoadMap({
 
     const ro = new ResizeObserver(() => map.invalidateSize());
     ro.observe(el);
-    const t = setTimeout(() => map.invalidateSize(), 150);
+    const t = setTimeout(() => map.invalidateSize(), 180);
 
     return () => {
       clearTimeout(t);
@@ -122,9 +177,38 @@ export default function RoadMap({
       map.off("zoomend", handleZoom);
       map.remove();
       mapRef.current = null;
+      tileLayerRef.current = null;
       layerGroupRef.current = null;
+      vehicleMarkerRef.current = null;
       lastBoundsKeyRef.current = null;
     };
+  }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (tileLayerRef.current) {
+      map.removeLayer(tileLayerRef.current);
+      tileLayerRef.current = null;
+    }
+    tileLayerRef.current = attachChargeProofTiles(map, mapTheme);
+  }, [mapTheme]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const t1 = setTimeout(() => map.invalidateSize({ animate: true }), 120);
+    const t2 = setTimeout(() => map.invalidateSize({ animate: true }), 330);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, [drawerOpen]);
+
+  useEffect(() => {
+    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", onFs);
+    return () => document.removeEventListener("fullscreenchange", onFs);
   }, []);
 
   useEffect(() => {
@@ -134,7 +218,7 @@ export default function RoadMap({
 
     group.clearLayers();
 
-    if (!hasPlannedRoute) {
+    if (!hasPlannedRoute && !searchActive) {
       lastPathCoordsRef.current = [];
       if (lastBoundsKeyRef.current !== "EMPTY_INDIA") {
         map.invalidateSize();
@@ -145,75 +229,106 @@ export default function RoadMap({
     }
 
     const pathCoords: [number, number][] =
-      routeGeometry && routeGeometry.length >= 2
+      hasPlannedRoute && routeGeometry && routeGeometry.length >= 2
         ? routeGeometry
-        : [
+        : hasPlannedRoute
+        ? [
             [corridor.origin_lat, corridor.origin_lon],
             [corridor.dest_lat, corridor.dest_lon],
-          ];
+          ]
+        : [];
     lastPathCoordsRef.current = pathCoords;
 
-    // High-contrast road polyline on Voyager map
-    L.polyline(pathCoords, {
-      color: "#ffffff",
-      weight: 8,
-      opacity: 0.9,
-      lineCap: "round",
-      lineJoin: "round",
-    }).addTo(group);
-
-    L.polyline(pathCoords, {
-      color: "#059669",
-      weight: 4.5,
-      opacity: 0.95,
-      lineCap: "round",
-      lineJoin: "round",
-    }).addTo(group);
-
-    // Origin A & Destination B pins anchored strictly center-aligned on coordinates
-    if (originAccuracyM && originAccuracyM > 300) {
-      L.circle([corridor.origin_lat, corridor.origin_lon], {
-        radius: originAccuracyM,
-        color: "#38bdf8",
-        weight: 1.5,
-        dashArray: "4 4",
-        fillColor: "#0284c7",
-        fillOpacity: 0.08,
+    if (hasPlannedRoute && pathCoords.length >= 2) {
+      L.polyline(pathCoords, {
+        color: "#052e2b",
+        weight: 9,
+        opacity: 0.85,
+        lineCap: "round",
+        lineJoin: "round",
       }).addTo(group);
-    }
 
-    const endpointIcon = (label: string, title: string, bg: string) =>
-      L.divIcon({
-        className: "",
-        iconSize: [24, 24],
-        iconAnchor: [12, 12],
-        html: `<div style="position:relative;width:24px;height:24px;">
-          <span style="display:flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:9999px;background:${bg};color:#fff;font-weight:700;font-size:11px;border:2px solid #fff;box-shadow:0 2px 6px rgba(15,23,42,0.45);">${label}</span>
-          <span style="position:absolute;left:30px;top:50%;transform:translateY(-50%);background:rgba(15,23,42,0.85);color:#f8fafc;padding:2px 7px;border-radius:6px;font-size:11px;font-weight:600;white-space:nowrap;box-shadow:0 2px 6px rgba(15,23,42,0.3);">${title.split(",")[0]}</span>
-        </div>`,
+      L.polyline(pathCoords, {
+        color: "#10b981",
+        weight: 5.5,
+        opacity: 0.96,
+        lineCap: "round",
+        lineJoin: "round",
+      }).addTo(group);
+
+      // Render intermediate custom waypoints S1, S2 on route
+      customWaypoints.forEach((wp, idx) => {
+        if (wp.lat === undefined || wp.lon === undefined) return;
+        const wpIcon = L.divIcon({
+          className: "",
+          iconSize: [22, 22],
+          iconAnchor: [11, 11],
+          html: `<div style="position:relative;width:22px;height:22px;">
+            <span style="display:flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;background:#f59e0b;color:#090e1a;font-weight:800;font-size:10px;border:2px solid #fff;box-shadow:0 2px 8px rgba(15,23,42,0.5);">S${idx + 1}</span>
+            <span style="position:absolute;left:28px;top:50%;transform:translateY(-50%);background:rgba(12,19,34,0.9);color:#fde68a;padding:2px 7px;border-radius:6px;font-size:10px;font-weight:600;white-space:nowrap;border:1px solid rgba(251,191,36,0.45);">${wp.label.split(",")[0]}</span>
+          </div>`,
+        });
+        L.marker([wp.lat, wp.lon], { icon: wpIcon, zIndexOffset: 390 }).addTo(group);
       });
 
-    L.marker([corridor.origin_lat, corridor.origin_lon], {
-      icon: endpointIcon("A", corridor.origin, "#0284c7"),
-      zIndexOffset: 400,
-    }).addTo(group);
+      if (originAccuracyM && originAccuracyM > 300) {
+        L.circle([corridor.origin_lat, corridor.origin_lon], {
+          radius: originAccuracyM,
+          color: "#38bdf8",
+          weight: 1.5,
+          dashArray: "4 4",
+          fillColor: "#0284c7",
+          fillOpacity: 0.08,
+        }).addTo(group);
+      }
 
-    L.marker([corridor.dest_lat, corridor.dest_lon], {
-      icon: endpointIcon("B", corridor.destination, "#059669"),
-      zIndexOffset: 400,
-    }).addTo(group);
+      const endpointIcon = (label: string, title: string, bg: string) =>
+        L.divIcon({
+          className: "",
+          iconSize: [24, 24],
+          iconAnchor: [12, 12],
+          html: `<div style="position:relative;width:24px;height:24px;">
+            <span style="display:flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:9999px;background:${bg};color:#fff;font-weight:700;font-size:11px;border:2px solid #fff;box-shadow:0 2px 8px rgba(15,23,42,0.55);">${label}</span>
+            <span style="position:absolute;left:30px;top:50%;transform:translateY(-50%);background:rgba(12,19,34,0.9);color:#f8fafc;padding:2px 7px;border-radius:6px;font-size:11px;font-weight:600;white-space:nowrap;border:1px solid rgba(255,255,255,0.16);box-shadow:0 2px 8px rgba(15,23,42,0.4);">${title.split(",")[0]}</span>
+          </div>`,
+        });
 
-    const boundsKey = `${corridor.corridor_id}:${corridor.origin_lat.toFixed(4)}:${corridor.origin_lon.toFixed(4)}:${corridor.dest_lat.toFixed(4)}:${corridor.dest_lon.toFixed(4)}:${selectedStopIds.join(",")}`;
-    const didFit = lastBoundsKeyRef.current !== boundsKey && pathCoords.length >= 2;
-    if (didFit) {
-      fitMapToPath(map, pathCoords);
-      lastBoundsKeyRef.current = boundsKey;
+      L.marker([corridor.origin_lat, corridor.origin_lon], {
+        icon: endpointIcon("A", corridor.origin, "#0284c7"),
+        zIndexOffset: 400,
+      }).addTo(group);
+
+      L.marker([corridor.dest_lat, corridor.dest_lon], {
+        icon: endpointIcon("B", corridor.destination, "#059669"),
+        zIndexOffset: 400,
+      }).addTo(group);
+
+      const boundsKey = `${corridor.corridor_id}:${corridor.origin_lat.toFixed(4)}:${corridor.origin_lon.toFixed(4)}:${corridor.dest_lat.toFixed(4)}:${corridor.dest_lon.toFixed(4)}:${selectedStopIds.join(",")}:${pathCoords.length}`;
+      if (lastBoundsKeyRef.current !== boundsKey) {
+        fitMapToPath(map, pathCoords, drawerOpen);
+        lastBoundsKeyRef.current = boundsKey;
+      }
     }
 
-    // Zoom-aware label decluttering: selected/added stops always stay labeled;
-    // zoomed-out views or dense clusters show crisp dots with hover tooltips.
+    const sKey = `${searchCategory ?? ""}|${searchQuery.trim().toLowerCase()}`;
+    if (searchActive && sKey !== lastSearchKeyRef.current && filteredChargers.length > 0) {
+      lastSearchKeyRef.current = sKey;
+      const pts: [number, number][] = filteredChargers.map((c) => [c.lat, c.lon]);
+      map.invalidateSize();
+      if (pts.length === 1) {
+        map.setView(pts[0], 11, { animate: true });
+      } else {
+        map.fitBounds(L.latLngBounds(pts), {
+          paddingTopLeft: [drawerOpen ? 610 : 248, 68],
+          paddingBottomRight: [72, 128],
+          maxZoom: 12,
+        });
+      }
+    } else if (!searchActive) {
+      lastSearchKeyRef.current = "";
+    }
+
     const selectedSet = new Set(selectedStopIds);
-    const activeZoom = didFit ? map.getZoom() : mapZoom;
     const occupiedBoxes: { x: number; y: number }[] = [];
 
     filteredChargers.forEach((ch) => {
@@ -226,12 +341,12 @@ export default function RoadMap({
       const color = STATE_HEX[ch.truth_state];
       const isAdded = selectedSet.has(ch.station_id);
       const isSelected = selectedStationId === ch.station_id;
-      const dotSize = isSelected || isAdded ? 16 : 12;
+      const dotSize = isSelected || isAdded ? 17 : searchActive ? 15 : 12;
       const spotName = ch.station_name.split(" ").slice(0, 2).join(" ");
       const alignRight = idx % 2 === 0;
 
-      let showLabel = isSelected || isAdded;
-      if (!showLabel && activeZoom >= 9) {
+      let showLabel = isSelected || isAdded || (searchActive && filteredChargers.length <= 6);
+      if (!showLabel && mapZoom >= 9) {
         const pt = map.latLngToContainerPoint([ch.lat, ch.lon]);
         const collides = occupiedBoxes.some(
           (box) => Math.abs(pt.x - box.x) < 118 && Math.abs(pt.y - box.y) < 26
@@ -243,20 +358,20 @@ export default function RoadMap({
       }
 
       const labelBg = isAdded
-        ? "rgba(2, 132, 199, 0.85)"
+        ? "rgba(2, 132, 199, 0.9)"
         : isSelected
-        ? "rgba(15, 23, 42, 0.86)"
-        : "rgba(15, 23, 42, 0.68)";
-      const labelText = isAdded || isSelected ? "#f8fafc" : "rgba(226, 232, 240, 0.86)";
+        ? "rgba(12, 19, 34, 0.92)"
+        : "rgba(12, 19, 34, 0.78)";
+      const labelText = isAdded || isSelected ? "#f8fafc" : "rgba(226, 232, 240, 0.9)";
       const labelBorder = isAdded
-        ? "rgba(56, 189, 248, 0.7)"
+        ? "rgba(56, 189, 248, 0.8)"
         : isSelected
-        ? "rgba(16, 185, 129, 0.7)"
-        : "rgba(148, 163, 184, 0.32)";
+        ? "rgba(16, 185, 129, 0.8)"
+        : "rgba(255, 255, 255, 0.18)";
 
       const labelHtml = showLabel
-        ? `<div style="position:absolute;top:50%;${alignRight ? `left:${dotSize + 5}px;` : `right:${dotSize + 5}px;`}transform:translateY(-50%);background:${labelBg};color:${labelText};padding:2px 6px;border-radius:5px;font-size:10px;font-weight:500;white-space:nowrap;border:1px solid ${labelBorder};backdrop-filter:blur(2px);">
-            Stop - ${spotName}
+        ? `<div style="position:absolute;top:50%;${alignRight ? `left:${dotSize + 6}px;` : `right:${dotSize + 6}px;`}transform:translateY(-50%);background:${labelBg};color:${labelText};padding:2px 7px;border-radius:6px;font-size:10px;font-weight:600;white-space:nowrap;border:1px solid ${labelBorder};backdrop-filter:blur(4px);box-shadow:0 2px 6px rgba(0,0,0,0.35);">
+            ${spotName} · ${ch.effective_kw}kW
           </div>`
         : "";
 
@@ -265,37 +380,111 @@ export default function RoadMap({
         iconSize: [dotSize, dotSize],
         iconAnchor: [dotSize / 2, dotSize / 2],
         html: `<div style="position:relative;width:${dotSize}px;height:${dotSize}px;cursor:pointer;">
-          <div style="width:${dotSize}px;height:${dotSize}px;border-radius:9999px;background:${isAdded ? "#0284c7" : "#ffffff"};border:3px solid ${isAdded ? "#38bdf8" : color};box-shadow:0 1px 5px rgba(15,23,42,0.5);"></div>
+          <div style="width:${dotSize}px;height:${dotSize}px;border-radius:9999px;background:${isAdded ? "#0284c7" : "#ffffff"};border:3px solid ${isAdded ? "#38bdf8" : color};box-shadow:0 2px 8px rgba(15,23,42,0.55);"></div>
           ${labelHtml}
         </div>`,
       });
 
       const marker = L.marker([ch.lat, ch.lon], {
         icon,
-        zIndexOffset: isSelected ? 500 : isAdded ? 350 : 120,
+        zIndexOffset: isSelected ? 520 : isAdded ? 380 : 140,
       }).addTo(group);
       if (!showLabel) {
-        marker.bindTooltip(`Stop - ${spotName}`, { direction: "top", offset: [0, -8] });
+        marker.bindTooltip(`${spotName} (${ch.effective_kw} kW)`, {
+          direction: "top",
+          offset: [0, -8],
+        });
       }
       marker.on("click", () => onSelectStation(ch.station_id));
     });
   }, [
     hasPlannedRoute,
+    searchActive,
+    searchCategory,
+    searchQuery,
     corridor,
     routeGeometry,
     filteredChargers,
     selectedStopIds,
+    customWaypoints,
     selectedStationId,
     originAccuracyM,
     mapZoom,
+    drawerOpen,
     onSelectStation,
   ]);
+
+  // Smooth Live Simulated EV Marker inside Navigation Mode (inline crisp SVG)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (!navState.active || !navState.vehiclePos) {
+      if (vehicleMarkerRef.current) {
+        vehicleMarkerRef.current.remove();
+        vehicleMarkerRef.current = null;
+      }
+      return;
+    }
+
+    const heading = Math.round(navState.headingDeg);
+    const isCharging = Boolean(navState.chargingAt);
+    const navIcon = L.divIcon({
+      className: "",
+      iconSize: [44, 44],
+      iconAnchor: [22, 22],
+      html: `<div style="position:relative;width:44px;height:44px;display:flex;align-items:center;justify-content:center;">
+        <div style="position:absolute;inset:0;border-radius:9999px;background:${
+          isCharging ? "rgba(14,165,233,0.35)" : "rgba(16,185,129,0.3)"
+        };animation:ping 1.8s cubic-bezier(0,0,0.2,1) infinite;"></div>
+        <div style="width:30px;height:30px;border-radius:9999px;background:${
+          isCharging ? "#0ea5e9" : "#10b981"
+        };border:2.5px solid #ffffff;box-shadow:0 4px 14px ${
+          isCharging ? "rgba(14,165,233,0.75)" : "rgba(16,185,129,0.7)"
+        };display:flex;align-items:center;justify-content:center;${
+          isCharging ? "" : `transform:rotate(${heading}deg);`
+        }">
+          ${
+            isCharging
+              ? `<svg width="14" height="14" viewBox="0 0 24 24" fill="#ffffff"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`
+              : `<svg width="14" height="14" viewBox="0 0 24 24" fill="#052e16"><path d="M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"/></svg>`
+          }
+        </div>
+        <div style="position:absolute;top:36px;left:50%;transform:translateX(-50%);display:inline-flex;align-items:center;gap:3px;background:#080e1b;color:${
+          isCharging ? "#38bdf8" : "#34d399"
+        };border:1px solid ${
+          isCharging ? "rgba(56,189,248,0.75)" : "rgba(52,211,153,0.65)"
+        };padding:1px 7px;border-radius:9999px;font-size:10px;font-weight:700;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.5);">
+          <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          <span>${isCharging ? `CHARGING ${Math.round(navState.simSoc)}%` : `${Math.round(navState.simSoc)}%`}</span>
+        </div>
+      </div>`,
+    });
+
+    if (!vehicleMarkerRef.current) {
+      vehicleMarkerRef.current = L.marker(navState.vehiclePos, {
+        icon: navIcon,
+        zIndexOffset: 950,
+      }).addTo(map);
+    } else {
+      vehicleMarkerRef.current.setLatLng(navState.vehiclePos);
+      vehicleMarkerRef.current.setIcon(navIcon);
+    }
+
+    if (followVehicle && !navState.paused) {
+      map.panTo(navState.vehiclePos, { animate: true, duration: 0.25 });
+    }
+  }, [navState, followVehicle]);
 
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !pickingOnMap || !onMapPick) return;
     const handleClick = (e: L.LeafletMouseEvent) => {
-      onMapPick(pickingOnMap, Number(e.latlng.lat.toFixed(5)), Number(e.latlng.lng.toFixed(5)));
+      onMapPick(
+        pickingOnMap,
+        Number(e.latlng.lat.toFixed(5)),
+        Number(e.latlng.lng.toFixed(5))
+      );
     };
     map.on("click", handleClick);
     return () => {
@@ -306,228 +495,304 @@ export default function RoadMap({
   const handleFitRoute = () => {
     const map = mapRef.current;
     if (!map) return;
-    fitMapToPath(map, lastPathCoordsRef.current);
+    if (lastPathCoordsRef.current.length >= 2) {
+      fitMapToPath(map, lastPathCoordsRef.current, drawerOpen);
+    } else {
+      map.setView([20.5937, 78.9629], 5, { animate: true });
+    }
   };
 
-  const handleSaveKey = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!onSaveGmapsKey) return;
-    setSavingKey(true);
+  const handleResetNorth = () => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (navState.active && navState.vehiclePos) {
+      setFollowVehicle(true);
+      map.setView(navState.vehiclePos, Math.max(map.getZoom(), 11), { animate: true });
+    } else {
+      handleFitRoute();
+    }
+  };
+
+  const handleLocateMe = () => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (typeof navigator !== "undefined" && navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          map.setView([pos.coords.latitude, pos.coords.longitude], 13, { animate: true });
+        },
+        () => {
+          if (hasPlannedRoute) {
+            map.setView([corridor.origin_lat, corridor.origin_lon], 11, { animate: true });
+          }
+        },
+        { enableHighAccuracy: true, timeout: 6000 }
+      );
+    } else if (hasPlannedRoute) {
+      map.setView([corridor.origin_lat, corridor.origin_lon], 11, { animate: true });
+    }
+  };
+
+  const handleToggleFullscreen = async () => {
+    const target = wrapperRef.current;
+    if (!target) return;
     try {
-      await onSaveGmapsKey(keyInput.trim());
-      setShowKeyBox(false);
-    } finally {
-      setSavingKey(false);
+      if (!document.fullscreenElement) {
+        await target.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // ignore if fullscreen denied
     }
   };
 
   return (
-    <div className="flex h-full flex-col rounded-2xl border border-zinc-800/90 bg-zinc-950/90 p-4 shadow-xl">
-      {/* Header */}
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-lg font-semibold tracking-tight text-white">Charge Zone</h2>
-            {hasPlannedRoute && (
-              <>
-                <span className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-xs font-semibold tabular-nums text-emerald-300">
-                  {corridor.distance_km} km
-                </span>
-                <span className="rounded-md border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] font-medium text-zinc-300">
-                  {routeSource === "google_routes" ? "Google Routes + Places SAR" : "OSRM Highway Route"}
-                </span>
-              </>
-            )}
-          </div>
-          <p className="text-xs text-zinc-400">
-            {hasPlannedRoute
-              ? `${corridor.origin} → ${corridor.destination} • Discovered chargers along route`
-              : "Enter your route details above to explore along-route EV chargers"}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-300">
-          {onSaveGmapsKey && (
-            <button
-              type="button"
-              onClick={() => setShowKeyBox((v) => !v)}
-              className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
-                gmapsApiEnabled
-                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
-                  : "border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-zinc-500"
-              }`}
-            >
-              {gmapsApiEnabled ? "Google API Active" : "Add Google Maps Key"}
-            </button>
-          )}
-          {hasPlannedRoute && tripPlan.google_maps_url && (
-            <a
-              href={tripPlan.google_maps_url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="rounded-lg border border-sky-400/50 bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-200 transition hover:bg-sky-500/25"
-            >
-              Google Maps ↗
-            </a>
-          )}
-        </div>
-      </div>
-
-      {showKeyBox && (
-        <form
-          onSubmit={handleSaveKey}
-          className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900/80 p-2.5 text-xs"
-        >
-          <input
-            type="password"
-            value={keyInput}
-            onChange={(e) => setKeyInput(e.target.value)}
-            placeholder="Paste Google Maps API key (Routes API + Places New)"
-            className="flex-1 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-white outline-none focus:border-sky-400"
-          />
-          <button
-            type="submit"
-            disabled={savingKey}
-            className="rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-sky-400"
-          >
-            {savingKey ? "Connecting…" : "Enable Google SAR"}
-          </button>
-        </form>
-      )}
-
-      {/* Working Discovery Filter Strip (active when route planned) */}
-      {hasPlannedRoute && (
-        <div className="mb-3 rounded-xl border border-zinc-800 bg-zinc-900/60 px-3 py-2 text-xs">
-          <div className="flex items-center justify-between md:hidden">
-            <button
-              type="button"
-              onClick={() => setFiltersOpen((v) => !v)}
-              className="flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-xs font-medium text-zinc-200"
-            >
-              <span>Filters</span>
-              <span className="text-[10px] text-zinc-400">{filtersOpen ? "▲" : "▼"}</span>
-            </button>
-            <span className="text-xs font-medium tabular-nums text-emerald-300">
-              {filteredChargers.length}/{discoverableChargers.length} shown
-            </span>
-          </div>
-
-          <div
-            className={`${
-              filtersOpen ? "mt-2 flex" : "hidden md:flex"
-            } flex-wrap items-center gap-2`}
-          >
-            <select
-              value={networkFilter}
-              onChange={(e) => setNetworkFilter(e.target.value)}
-              className="rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-200 outline-none"
-            >
-              <option value="ALL">All Networks</option>
-              {networkOptions.map((net) => (
-                <option key={net} value={net}>
-                  {net}
-                </option>
-              ))}
-            </select>
-
-            <select
-              value={connectorFilter}
-              onChange={(e) => setConnectorFilter(e.target.value)}
-              className="rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-200 outline-none"
-            >
-              <option value="ALL">All Plugs</option>
-              <option value="CCS2">CCS2 Fast</option>
-              <option value="Type-2">Type-2 AC</option>
-            </select>
-
-            <select
-              value={minKwFilter}
-              onChange={(e) => setMinKwFilter(Number(e.target.value))}
-              className="rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-200 outline-none"
-            >
-              <option value={0}>Any Speed</option>
-              <option value={30}>30+ kW</option>
-              <option value={60}>60+ kW</option>
-              <option value={100}>100+ kW</option>
-            </select>
-
-            <select
-              value={maxDetourKm}
-              onChange={(e) => setMaxDetourKm(Number(e.target.value))}
-              className="rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-200 outline-none"
-            >
-              <option value={999}>Any Detour</option>
-              <option value={2}>≤ 2 km detour</option>
-              <option value={5}>≤ 5 km detour</option>
-              <option value={12}>≤ 12 km detour</option>
-            </select>
-
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-200">
-              <input
-                type="checkbox"
-                checked={verifiedOnly}
-                onChange={(e) => setVerifiedOnly(e.target.checked)}
-                className="accent-emerald-400"
-              />
-              <span>Verified Only</span>
-            </label>
-
-            <span className="ml-auto hidden text-xs font-medium tabular-nums text-emerald-300 md:inline">
-              {filteredChargers.length}/{discoverableChargers.length} shown
-            </span>
-          </div>
-        </div>
-      )}
-
-      {/* Map Viewport */}
+    <div ref={wrapperRef} className="relative h-full w-full overflow-hidden bg-[#070b14]">
       <div
-        className={`relative min-h-[420px] lg:min-h-[490px] flex-1 overflow-hidden rounded-xl border ${
-          pickingOnMap ? "border-sky-400" : "border-zinc-800"
-        }`}
-      >
-        <div
-          ref={containerRef}
-          className={`h-[420px] lg:h-[490px] w-full ${pickingOnMap ? "!cursor-crosshair" : ""}`}
-        />
-        {hasPlannedRoute && !pickingOnMap && (
-          <button
-            type="button"
-            onClick={handleFitRoute}
-            title="Reset zoom to fit the full planned route"
-            className="absolute right-3 top-3 z-[450] flex items-center gap-1.5 rounded-lg border border-zinc-700/90 bg-zinc-950/90 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-100 shadow-lg backdrop-blur transition hover:border-emerald-400/70 hover:text-emerald-200"
+        ref={containerRef}
+        className={`h-full w-full ${pickingOnMap ? "!cursor-crosshair" : ""}`}
+      />
+
+      <MapControls
+        hasPlannedRoute={hasPlannedRoute}
+        etaMinutes={navState.active ? navState.etaMinutes : tripPlan.total_trip_minutes}
+        navActive={navState.active}
+        followVehicle={followVehicle}
+        isFullscreen={isFullscreen}
+        mapTheme={mapTheme}
+        gmapsApiEnabled={gmapsApiEnabled}
+        onZoomIn={() => mapRef.current?.zoomIn()}
+        onZoomOut={() => mapRef.current?.zoomOut()}
+        onResetNorth={handleResetNorth}
+        onLocateMe={handleLocateMe}
+        onFitRoute={handleFitRoute}
+        onToggleFollow={() => {
+          if (navState.active && mapRef.current && navState.vehiclePos) {
+            setFollowVehicle((v) => !v);
+            mapRef.current.panTo(navState.vehiclePos, { animate: true });
+          } else {
+            handleFitRoute();
+          }
+        }}
+        onToggleFullscreen={handleToggleFullscreen}
+        onToggleMapTheme={() => setMapTheme((t) => (t === "dark" ? "light" : "dark"))}
+        onSaveGmapsKey={onSaveGmapsKey}
+      />
+
+      {/* Live Simulated Tracking HUD (Spacious 2-Row Card Under Top-Right Controls) */}
+      {navState.active && (
+        <div className="absolute right-3 top-16 z-[460] flex w-[390px] max-w-[calc(100vw-250px)] flex-col gap-2">
+          <div
+            className={`rounded-2xl border bg-[#0b1322]/94 px-4 py-3 text-xs shadow-2xl backdrop-blur-md ${
+              navState.chargingAt ? "border-sky-400/65" : "border-emerald-400/50"
+            }`}
           >
-            <span>⛶</span>
-            <span>Fit Route</span>
-          </button>
-        )}
-        {pickingOnMap && (
-          <div className="absolute inset-x-4 top-3 z-[500] flex justify-center">
-            <div className="flex items-center gap-3 rounded-xl border border-sky-400/70 bg-zinc-950/95 px-4 py-2 text-xs font-medium text-sky-100 shadow-2xl backdrop-blur">
-              <span>
-                Click anywhere on the map to set exact{" "}
-                <strong>{pickingOnMap === "origin" ? "Start (A)" : "Destination (B)"}</strong> pin
+            {/* Row 1: Icon + Spacious Destination & Live Telemetry */}
+            <div className="flex items-center gap-3">
+              <span
+                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border ${
+                  navState.chargingAt
+                    ? "border-sky-300/70 bg-sky-500 text-zinc-950"
+                    : "border-emerald-300/60 bg-emerald-500 text-zinc-950"
+                }`}
+              >
+                {navState.arrived ? (
+                  <Flag className="h-4 w-4" strokeWidth={2.3} />
+                ) : navState.chargingAt ? (
+                  <BatteryCharging className="h-4 w-4" strokeWidth={2.3} />
+                ) : (
+                  <Navigation className="h-4 w-4" strokeWidth={2.3} />
+                )}
               </span>
-              {onCancelPick && (
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[13px] font-bold text-white">
+                  {navState.arrived
+                    ? `Arrived at ${corridor.destination}`
+                    : navState.chargingAt
+                    ? `Charging at ${navState.chargingAt.charger.station_name}`
+                    : `${navState.remainingKm.toFixed(1)} km to ${corridor.destination}`}
+                </p>
+                <p
+                  className={`mt-0.5 whitespace-nowrap text-[11px] font-medium tabular-nums ${
+                    navState.chargingAt ? "text-sky-300" : "text-emerald-300"
+                  }`}
+                >
+                  {navState.chargingAt
+                    ? `${Math.round(navState.simSoc)}% → ${navState.chargingAt.targetSoc}% SoC • ${navState.chargingAt.charger.effective_kw} kW • ${navState.chargingAt.remainingSec.toFixed(1)}s`
+                    : `${Math.max(0, Math.round(navState.etaMinutes))} min ETA • ${Math.round(navState.simSoc)}% SoC • ${Math.round(navState.speedKph)} km/h`}
+                </p>
+              </div>
+            </div>
+
+            {/* Row 2: Speed Multipliers & Drive Controls */}
+            <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-white/10 pt-2">
+              <div className="flex items-center gap-1">
+                {[1, 2, 5, 10].map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => onChangeNavMultiplier(m)}
+                    className={`rounded-md border px-2 py-0.5 text-[10px] font-bold transition ${
+                      navState.multiplier === m
+                        ? "border-sky-300/60 bg-sky-500 text-zinc-950"
+                        : "border-white/15 bg-white/10 text-zinc-300 hover:border-white/30 hover:bg-white/20"
+                    }`}
+                  >
+                    {m}x
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-1.5">
+                {navState.arrived ? (
+                  <button
+                    type="button"
+                    onClick={onRestartNav}
+                    className="rounded-lg border border-emerald-300/60 bg-emerald-500 px-3 py-1 text-[11px] font-bold text-zinc-950"
+                  >
+                    Replay
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onToggleNavPause}
+                    className="rounded-lg border border-white/20 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/20"
+                  >
+                    {navState.paused ? "Resume" : "Pause"}
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={onCancelPick}
-                  className="rounded-md bg-zinc-800 px-2 py-0.5 text-[11px] text-zinc-300 hover:text-white"
+                  onClick={onStopNav}
+                  className="rounded-lg border border-rose-400/40 bg-rose-500/20 px-2.5 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/35"
                 >
-                  Cancel
+                  End
                 </button>
-              )}
+              </div>
             </div>
+
+            {navState.chargingAt && (
+              <div className="mt-2.5 rounded-xl border border-sky-400/35 bg-sky-950/35 px-3 py-2">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-sky-200">
+                    <Zap className="h-3.5 w-3.5 text-sky-300" strokeWidth={2.2} />
+                    <span>
+                      Scheduled Stop • +{navState.chargingAt.kwhAdded.toFixed(1)} kWh • Est. ₹{Math.round(navState.chargingAt.fareInr)}
+                    </span>
+                  </span>
+                  <span className="tabular-nums font-semibold text-sky-100">
+                    {Math.round(navState.chargingAt.progressPct)}%
+                  </span>
+                </div>
+                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="h-full rounded-full bg-sky-400 transition-all duration-100"
+                    style={{
+                      width: `${Math.max(4, Math.min(100, navState.chargingAt.progressPct))}%`,
+                    }}
+                  />
+                </div>
+                {onCompleteChargingNow && (
+                  <div className="mt-2 flex items-center justify-end">
+                    <button
+                      type="button"
+                      onClick={onCompleteChargingNow}
+                      className="rounded-lg border border-sky-300/60 bg-sky-500/20 px-2.5 py-0.5 text-[10px] font-semibold text-sky-100 hover:bg-sky-500/35"
+                    >
+                      Complete Charge &amp; Resume
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-        )}
-        {!hasPlannedRoute && !pickingOnMap && (
-          <div className="pointer-events-none absolute inset-x-4 bottom-4 z-[450] flex justify-center">
-            <div className="rounded-xl border border-zinc-700/90 bg-zinc-950/90 px-4 py-2 text-center text-xs text-zinc-200 shadow-xl backdrop-blur">
-              Select your origin, destination, EV model, and battery % above — then click{" "}
-              <strong className="text-emerald-300">Plan Route</strong>.
+
+          {!navState.chargingAt && navState.upcomingCharger && (
+            <div className="rounded-xl border border-sky-400/60 bg-[#0b1322]/95 px-3.5 py-2 text-xs shadow-2xl backdrop-blur-md">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="inline-flex items-center gap-1.5 font-semibold text-sky-200">
+                    <Zap className="h-3.5 w-3.5 text-emerald-400" strokeWidth={2.2} />
+                    <span>
+                      Upcoming Hub in {navState.upcomingCharger.distKm.toFixed(1)} km
+                    </span>
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-zinc-300">
+                    {navState.upcomingCharger.charger.station_name} •{" "}
+                    {navState.upcomingCharger.charger.effective_kw} kW •{" "}
+                    {navState.upcomingCharger.charger.truth_state.replaceAll("_", " ")}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onDismissUpcoming}
+                  aria-label="Dismiss upcoming charger"
+                  className="rounded p-0.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" strokeWidth={2.2} />
+                </button>
+              </div>
+              <div className="mt-2 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onSimulateChargeAtUpcoming}
+                  className="rounded-lg border border-emerald-300/60 bg-emerald-500 px-2.5 py-1 text-[11px] font-bold text-zinc-950 hover:bg-emerald-400"
+                >
+                  Quick Charge (+25% SoC)
+                </button>
+                {!selectedStopIds.includes(navState.upcomingCharger.charger.station_id) && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleRouteStop(navState.upcomingCharger!.charger.station_id)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-sky-400/50 bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25"
+                  >
+                    <Plus className="h-3 w-3" strokeWidth={2.4} />
+                    <span>Add Stop</span>
+                  </button>
+                )}
+              </div>
             </div>
+          )}
+        </div>
+      )}
+
+      {/* Picking A/B on Map Banner */}
+      {pickingOnMap && (
+        <div
+          className={`pointer-events-none absolute right-16 top-16 z-[500] flex justify-center ${
+            drawerOpen ? "left-[608px]" : "left-[244px]"
+          }`}
+        >
+          <div className="pointer-events-auto flex items-center gap-3 rounded-xl border border-sky-400/70 bg-[#0b1322]/95 px-4 py-2 text-xs font-medium text-sky-100 shadow-2xl backdrop-blur">
+            <span>
+              Click on map to pin{" "}
+              <strong>{pickingOnMap === "origin" ? "Start (A)" : "Destination (B)"}</strong>
+            </span>
+            {onCancelPick && (
+              <button
+                type="button"
+                onClick={onCancelPick}
+                className="rounded-md border border-white/15 bg-white/10 px-2 py-0.5 text-[11px] text-zinc-200 hover:bg-white/20"
+              >
+                Cancel
+              </button>
+            )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
+
+      {/* Subtle Initial Prompt Before Route is Planned */}
+      {!hasPlannedRoute && !pickingOnMap && !searchActive && (
+        <div
+          className={`pointer-events-none absolute bottom-28 right-16 z-[440] flex justify-center transition-all duration-300 ${
+            drawerOpen ? "left-[608px]" : "left-[244px]"
+          }`}
+        >
+          <div className="rounded-xl border border-white/20 bg-[#0b1222]/85 px-4 py-2 text-center text-xs text-zinc-200 shadow-2xl backdrop-blur-md">
+            Plan a route to show more
+          </div>
+        </div>
+      )}
     </div>
   );
 }

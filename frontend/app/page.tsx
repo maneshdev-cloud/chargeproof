@@ -568,23 +568,6 @@ export default function HomePage() {
     }
   };
 
-  const handleSaveGmapsKey = async (apiKey: string) => {
-    const res = await fetch(`${API_BASE}/api/config/gmaps-key`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ api_key: apiKey }),
-    });
-    if (res.ok) {
-      const payload = await res.json();
-      if (payload.state) setState(payload.state);
-      showToast(
-        payload.gmaps_api_enabled
-          ? "Google Routes & Places Search Along Route active"
-          : "Google API key cleared"
-      );
-    }
-  };
-
   const handleMapPick = async (target: "origin" | "dest", lat: number, lon: number) => {
     setPickingOnMap(null);
     let label = `Pinned (${lat.toFixed(4)}, ${lon.toFixed(4)})`;
@@ -1081,7 +1064,6 @@ export default function HomePage() {
                     discoverableChargers={discoverableChargers}
                     selectedStopIds={state.selected_stop_ids ?? []}
                     customWaypoints={state.custom_waypoints ?? []}
-                    gmapsApiEnabled={state.gmaps_api_enabled}
                     selectedStationId={selectedStationId}
                     originAccuracyM={originAccuracyM}
                     pickingOnMap={pickingOnMap}
@@ -1093,7 +1075,6 @@ export default function HomePage() {
                     onMapPick={handleMapPick}
                     onSelectStation={setSelectedStationId}
                     onToggleRouteStop={handleToggleRouteStop}
-                    onSaveGmapsKey={handleSaveGmapsKey}
                     onToggleNavPause={() => setNavPaused((p) => !p)}
                     onStopNav={stopNavigation}
                     onRestartNav={startNavigation}

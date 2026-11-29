@@ -52,7 +52,6 @@ interface Props {
   discoverableChargers: DiscoverableCharger[];
   selectedStopIds: string[];
   customWaypoints?: { label: string; lat?: number; lon?: number }[];
-  gmapsApiEnabled?: boolean;
   selectedStationId: string | null;
   originAccuracyM?: number | null;
   pickingOnMap?: "origin" | "dest" | null;
@@ -64,7 +63,6 @@ interface Props {
   onMapPick?: (target: "origin" | "dest", lat: number, lon: number) => void;
   onSelectStation: (sid: string) => void;
   onToggleRouteStop: (sid: string) => void;
-  onSaveGmapsKey?: (apiKey: string) => Promise<void>;
   onToggleNavPause: () => void;
   onStopNav: () => void;
   onRestartNav: () => void;
@@ -102,7 +100,6 @@ export default function RoadMap({
   discoverableChargers,
   selectedStopIds,
   customWaypoints = [],
-  gmapsApiEnabled = false,
   selectedStationId,
   originAccuracyM = null,
   pickingOnMap = null,
@@ -114,7 +111,6 @@ export default function RoadMap({
   onMapPick,
   onSelectStation,
   onToggleRouteStop,
-  onSaveGmapsKey,
   onToggleNavPause,
   onStopNav,
   onRestartNav,
@@ -563,7 +559,6 @@ export default function RoadMap({
         followVehicle={followVehicle}
         isFullscreen={isFullscreen}
         mapTheme={mapTheme}
-        gmapsApiEnabled={gmapsApiEnabled}
         onZoomIn={() => mapRef.current?.zoomIn()}
         onZoomOut={() => mapRef.current?.zoomOut()}
         onResetNorth={handleResetNorth}
@@ -579,7 +574,6 @@ export default function RoadMap({
         }}
         onToggleFullscreen={handleToggleFullscreen}
         onToggleMapTheme={() => setMapTheme((t) => (t === "dark" ? "light" : "dark"))}
-        onSaveGmapsKey={onSaveGmapsKey}
       />
 
       {/* Live Simulated Tracking HUD (Spacious 2-Row Card: Mobile Top-Width / Desktop Top-Right) */}

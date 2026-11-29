@@ -269,6 +269,16 @@ export function TripPlannerBar({
     }
   };
 
+  const handleSwapLocations = () => {
+    setOrigin(destination);
+    setDestination(origin);
+    setOriginCoords(destCoords);
+    setDestCoords(originCoords);
+    setOriginAccuracyM(null);
+    setOpenDropdown(null);
+    setFormHint(null);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const o = origin.trim();
@@ -309,28 +319,36 @@ export function TripPlannerBar({
 
   return (
     <div className="rounded-2xl border border-zinc-800/90 bg-zinc-950/90 p-4 shadow-xl">
-      <form onSubmit={handleSubmit} autoComplete="off" className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-end">
-        {/* From Location Dropdown (GPS "Your location" + Searchable Cities) */}
-        <div className="relative md:col-span-2">
-          <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
-            From
-          </label>
-          <div className="relative">
-            <input
-              value={origin}
-              onFocus={() => setOpenDropdown("origin")}
-              onClick={() => setOpenDropdown("origin")}
-              onBlur={() => setTimeout(() => setOpenDropdown((cur) => (cur === "origin" ? null : cur)), 180)}
-              onChange={(e) => {
-                setOrigin(e.target.value);
-                setOriginCoords(null);
-                setOpenDropdown("origin");
-                setFormHint(null);
-              }}
-              placeholder="Your location"
-              autoComplete="off"
-              className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 pr-7 text-sm text-white placeholder:text-zinc-500/70 outline-none focus:border-emerald-400"
-            />
+      <form
+        onSubmit={handleSubmit}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") setOpenDropdown(null);
+        }}
+        autoComplete="off"
+        className="space-y-3"
+      >
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-end">
+          {/* From Location Dropdown (GPS "Your location" + Searchable Cities) */}
+          <div className="relative md:col-span-4">
+            <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
+              From
+            </label>
+            <div className="relative">
+              <input
+                value={origin}
+                onFocus={() => setOpenDropdown("origin")}
+                onClick={() => setOpenDropdown("origin")}
+                onBlur={() => setTimeout(() => setOpenDropdown((cur) => (cur === "origin" ? null : cur)), 180)}
+                onChange={(e) => {
+                  setOrigin(e.target.value);
+                  setOriginCoords(null);
+                  setOpenDropdown("origin");
+                  setFormHint(null);
+                }}
+                placeholder="Your location"
+                autoComplete="off"
+                className="h-[38px] w-full rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 pr-7 text-sm text-white placeholder:text-zinc-500/70 outline-none focus:border-emerald-400"
+              />
             <button
               type="button"
               onMouseDown={(e) => {
@@ -392,31 +410,45 @@ export function TripPlannerBar({
                   <span className="max-w-[130px] truncate text-[10px] text-zinc-500">{city.subtitle}</span>
                 </button>
               ))}
-            </div>
-          )}
-        </div>
+              </div>
+            )}
+          </div>
 
-        {/* To Destination Searchable Dropdown */}
-        <div className="relative md:col-span-2">
-          <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
-            Destination
-          </label>
-          <div className="relative">
-            <input
-              value={destination}
-              onFocus={() => setOpenDropdown("dest")}
-              onClick={() => setOpenDropdown("dest")}
-              onBlur={() => setTimeout(() => setOpenDropdown((cur) => (cur === "dest" ? null : cur)), 180)}
-              onChange={(e) => {
-                setDestination(e.target.value);
-                setDestCoords(null);
-                setOpenDropdown("dest");
-                setFormHint(null);
-              }}
-              placeholder="Your destination"
-              autoComplete="off"
-              className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 pr-7 text-sm text-white placeholder:text-zinc-500/70 outline-none focus:border-emerald-400"
-            />
+          {/* Swap Origin & Destination */}
+          <div className="flex justify-center md:col-span-1">
+            <button
+              type="button"
+              onClick={handleSwapLocations}
+              disabled={!origin.trim() && !destination.trim()}
+              title="Swap origin and destination"
+              aria-label="Swap origin and destination"
+              className="flex h-[38px] w-full items-center justify-center rounded-xl border border-zinc-700 bg-zinc-900 px-2.5 text-sm font-semibold text-zinc-300 transition hover:border-emerald-400/70 hover:text-emerald-200 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              ⇄
+            </button>
+          </div>
+
+          {/* To Destination Searchable Dropdown */}
+          <div className="relative md:col-span-4">
+            <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
+              Destination
+            </label>
+            <div className="relative">
+              <input
+                value={destination}
+                onFocus={() => setOpenDropdown("dest")}
+                onClick={() => setOpenDropdown("dest")}
+                onBlur={() => setTimeout(() => setOpenDropdown((cur) => (cur === "dest" ? null : cur)), 180)}
+                onChange={(e) => {
+                  setDestination(e.target.value);
+                  setDestCoords(null);
+                  setOpenDropdown("dest");
+                  setFormHint(null);
+                }}
+                placeholder="Your destination"
+                autoComplete="off"
+                className="h-[38px] w-full rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 pr-7 text-sm text-white placeholder:text-zinc-500/70 outline-none focus:border-emerald-400"
+              />
             <button
               type="button"
               onMouseDown={(e) => {
@@ -466,105 +498,108 @@ export function TripPlannerBar({
                   <span className="max-w-[130px] truncate text-[10px] text-zinc-500">{city.subtitle}</span>
                 </button>
               ))}
-            </div>
-          )}
+              </div>
+            )}
+          </div>
+
+          {/* Indian 4W EV Model Selector */}
+          <div className="md:col-span-3">
+            <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+              EV Model (India)
+            </label>
+            <select
+              value={selectedModelId}
+              autoComplete="off"
+              onChange={(e) => handleModelChange(e.target.value)}
+              className="h-[38px] w-full rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm font-medium text-white outline-none focus:border-emerald-400"
+            >
+              <option value="">Select your EV</option>
+              {groupedBrands.map(([brand, models]) => (
+                <optgroup key={brand} label={brand}>
+                  {models.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.brand} {m.model}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </div>
         </div>
 
-        {/* Indian 4W EV Model Selector */}
-        <div className="md:col-span-2">
-          <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-            EV Model (India)
-          </label>
-          <select
-            value={selectedModelId}
-            autoComplete="off"
-            onChange={(e) => handleModelChange(e.target.value)}
-            className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-white outline-none focus:border-emerald-400"
-          >
-            <option value="">Select your EV</option>
-            {groupedBrands.map(([brand, models]) => (
-              <optgroup key={brand} label={brand}>
-                {models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.brand} {m.model}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
-        </div>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-end">
+          {/* Variant Selector */}
+          <div className="md:col-span-4">
+            <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+              Variant
+            </label>
+            <select
+              value={selectedVariantId}
+              autoComplete="off"
+              disabled={!selectedModel}
+              onChange={(e) => handleVariantChange(e.target.value)}
+              className="h-[38px] w-full rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm font-medium text-white outline-none focus:border-emerald-400 disabled:opacity-50"
+            >
+              <option value="">{selectedModel ? "Choose variant" : "Select EV first"}</option>
+              {selectedModel?.variants.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.label}
+                </option>
+              ))}
+            </select>
+          </div>
 
-        {/* Variant Selector */}
-        <div className="md:col-span-2">
-          <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-            Variant
-          </label>
-          <select
-            value={selectedVariantId}
-            autoComplete="off"
-            disabled={!selectedModel}
-            onChange={(e) => handleVariantChange(e.target.value)}
-            className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-white outline-none focus:border-emerald-400 disabled:opacity-50"
-          >
-            <option value="">{selectedModel ? "Choose variant" : "Select EV first"}</option>
-            {selectedModel?.variants.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.label}
-              </option>
-            ))}
-          </select>
-        </div>
+          {/* EV Pack (kWh) */}
+          <div className="md:col-span-2">
+            <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+              EV Pack (kWh)
+            </label>
+            <input
+              type="number"
+              step="0.1"
+              min={12}
+              max={160}
+              value={batteryKwhStr}
+              autoComplete="off"
+              onChange={(e) => {
+                setBatteryKwhStr(e.target.value);
+                setFormHint(null);
+              }}
+              placeholder="Your EV pack"
+              className="h-[38px] w-full rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm font-medium tabular-nums text-white placeholder:text-xs placeholder:font-normal placeholder:text-zinc-500/75 outline-none focus:border-emerald-400"
+            />
+          </div>
 
-        {/* EV Pack (kWh) */}
-        <div className="md:col-span-1">
-          <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-            EV Pack
-          </label>
-          <input
-            type="number"
-            step="0.1"
-            min={12}
-            max={160}
-            value={batteryKwhStr}
-            autoComplete="off"
-            onChange={(e) => {
-              setBatteryKwhStr(e.target.value);
-              setFormHint(null);
-            }}
-            placeholder="Your EV pack"
-            className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-2.5 py-2 text-xs font-medium tabular-nums text-white placeholder:text-[11px] placeholder:font-normal placeholder:text-zinc-500/75 outline-none focus:border-emerald-400"
-          />
-        </div>
+          {/* Battery Percentage */}
+          <div className="md:col-span-3">
+            <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+              Battery (%)
+            </label>
+            <input
+              type="number"
+              min={5}
+              max={100}
+              value={startSocStr}
+              autoComplete="off"
+              onChange={(e) => {
+                setStartSocStr(e.target.value);
+                setFormHint(null);
+              }}
+              placeholder="Your battery percentage"
+              className="h-[38px] w-full rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm font-medium tabular-nums text-white placeholder:text-xs placeholder:font-normal placeholder:text-zinc-500/75 outline-none focus:border-emerald-400"
+            />
+          </div>
 
-        {/* Battery Percentage */}
-        <div className="md:col-span-2">
-          <label className="mb-1 block text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-            Battery (%)
-          </label>
-          <input
-            type="number"
-            min={5}
-            max={100}
-            value={startSocStr}
-            autoComplete="off"
-            onChange={(e) => {
-              setStartSocStr(e.target.value);
-              setFormHint(null);
-            }}
-            placeholder="Your battery percentage"
-            className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium tabular-nums text-white placeholder:font-normal placeholder:text-zinc-500/75 outline-none focus:border-emerald-400"
-          />
-        </div>
-
-        {/* Submit */}
-        <div className="md:col-span-1">
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full rounded-xl bg-emerald-500 px-3 py-2 text-xs font-bold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-50"
-          >
-            {loading ? "…" : submitLabel}
-          </button>
+          {/* Submit */}
+          <div className="md:col-span-3">
+            <button
+              type="submit"
+              disabled={loading}
+              className="h-[38px] w-full rounded-xl bg-emerald-500 px-4 py-2 text-sm font-bold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-50"
+            >
+              {loading ? "…" : submitLabel}
+            </button>
+          </div>
         </div>
       </form>
 
@@ -590,9 +625,13 @@ export function TripPlannerBar({
                     setDestination(d);
                     setOriginCoords(null);
                     setDestCoords(null);
+                    setOriginAccuracyM(null);
+                    setOpenDropdown(null);
                     setFormHint(null);
                     const soc = Number(startSocStr) >= 5 ? Number(startSocStr) : 25;
                     const kwh = Number(batteryKwhStr) >= 12 ? Number(batteryKwhStr) : 50;
+                    if (!startSocStr) setStartSocStr(String(soc));
+                    if (!batteryKwhStr) setBatteryKwhStr(String(kwh));
                     onSelectPreset(p.id, soc, kwh, vehicleMaxKw);
                   }}
                   className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${

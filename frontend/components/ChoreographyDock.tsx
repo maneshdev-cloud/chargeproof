@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { estimateStationArrival } from "@/lib/range";
 import { DiscoverableCharger, TRUTH_BADGE_CLASS, TripPlan } from "@/lib/types";
 
 interface Props {
@@ -104,6 +105,11 @@ export function ChoreographyDock({
           <div className="max-h-[340px] space-y-2 overflow-y-auto pr-1">
             {discoverableChargers.map((ch) => {
               const isAdded = selectedSet.has(ch.station_id);
+              const arrival = estimateStationArrival(
+                tripPlan.start_soc,
+                tripPlan.effective_range_km,
+                ch.km_along_route
+              );
               return (
                 <div
                   key={ch.station_id}
@@ -119,6 +125,11 @@ export function ChoreographyDock({
                         }`}
                       >
                         {ch.verified_available ? "Verified Available" : ch.truth_state.replaceAll("_", " ")}
+                      </span>
+                      <span
+                        className={`rounded border px-1.5 py-0.5 text-[11px] font-medium tabular-nums ${arrival.badgeClass}`}
+                      >
+                        {arrival.label}
                       </span>
                     </div>
                     <p className="text-xs text-zinc-400">

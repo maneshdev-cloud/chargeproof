@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { estimateStationArrival } from "@/lib/range";
 import {
   ConnectorReadiness,
   DiscoverableCharger,
@@ -13,6 +14,8 @@ interface Props {
   station: StationInfo | null;
   connectors: ConnectorReadiness[];
   batteryKwh: number;
+  startSoc?: number;
+  effectiveRangeKm?: number;
   discoverableCharger?: DiscoverableCharger | null;
   preferredStationIds: string[];
   selectedStopIds: string[];
@@ -25,6 +28,8 @@ export function StationInspectorCard({
   station,
   connectors,
   batteryKwh,
+  startSoc,
+  effectiveRangeKm,
   discoverableCharger,
   preferredStationIds,
   selectedStopIds,
@@ -35,7 +40,7 @@ export function StationInspectorCard({
 
   if (!hasPlannedRoute || !station) {
     return (
-      <div className="flex h-full min-h-[460px] flex-col items-center justify-center rounded-2xl border border-zinc-800/90 bg-zinc-950/90 p-6 text-center shadow-xl">
+      <div className="flex h-full min-h-[420px] lg:min-h-[490px] flex-col items-center justify-center rounded-2xl border border-zinc-800/90 bg-zinc-950/90 p-6 text-center shadow-xl">
         <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-900 text-lg text-emerald-300">
           ⚡
         </div>
@@ -72,6 +77,11 @@ export function StationInspectorCard({
     : Math.max(0, station.min_wallet_preload_inr - totalPayable);
 
   const isAddedStop = selectedStopIds.includes(station.station_id);
+  const kmAlong = discoverableCharger?.km_along_route ?? station.km_from_origin;
+  const arrival =
+    startSoc !== undefined && effectiveRangeKm !== undefined
+      ? estimateStationArrival(startSoc, effectiveRangeKm, kmAlong)
+      : null;
 
   return (
     <div className="flex h-full flex-col justify-between gap-3 rounded-2xl border border-zinc-800/90 bg-zinc-950/90 p-4 shadow-xl">
@@ -87,6 +97,13 @@ export function StationInspectorCard({
               )}
             </p>
             <h3 className="mt-0.5 text-base font-semibold text-white">{station.name}</h3>
+            {arrival && (
+              <span
+                className={`mt-1.5 inline-block rounded border px-2 py-0.5 text-[11px] font-medium tabular-nums ${arrival.badgeClass}`}
+              >
+                {arrival.label}
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-1.5">
             <button

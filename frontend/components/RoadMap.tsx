@@ -37,6 +37,12 @@ const STATE_HEX: Record<TruthState, string> = {
   UNAVAILABLE: "#64748b",
 };
 
+function fitMapToPath(map: L.Map, coords: [number, number][]) {
+  if (coords.length < 2) return;
+  map.invalidateSize();
+  map.fitBounds(L.latLngBounds(coords), { padding: [56, 56], maxZoom: 13 });
+}
+
 export default function RoadMap({
   hasPlannedRoute,
   corridor,
@@ -58,6 +64,9 @@ export default function RoadMap({
   const mapRef = useRef<L.Map | null>(null);
   const layerGroupRef = useRef<L.LayerGroup | null>(null);
   const lastBoundsKeyRef = useRef<string | null>(null);
+  const lastPathCoordsRef = useRef<[number, number][]>([]);
+  const [mapZoom, setMapZoom] = useState<number>(5);
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   // Discovery Filter States
   const [networkFilter, setNetworkFilter] = useState("ALL");
@@ -96,6 +105,8 @@ export default function RoadMap({
     }).setView([20.5937, 78.9629], 5);
 
     attachChargeProofTiles(map);
+    const handleZoom = () => setMapZoom(map.getZoom());
+    map.on("zoomend", handleZoom);
 
     const group = L.layerGroup().addTo(map);
     mapRef.current = map;
@@ -108,6 +119,7 @@ export default function RoadMap({
     return () => {
       clearTimeout(t);
       ro.disconnect();
+      map.off("zoomend", handleZoom);
       map.remove();
       mapRef.current = null;
       layerGroupRef.current = null;
@@ -123,6 +135,7 @@ export default function RoadMap({
     group.clearLayers();
 
     if (!hasPlannedRoute) {
+      lastPathCoordsRef.current = [];
       if (lastBoundsKeyRef.current !== "EMPTY_INDIA") {
         map.invalidateSize();
         map.setView([20.5937, 78.9629], 5);
@@ -138,6 +151,7 @@ export default function RoadMap({
             [corridor.origin_lat, corridor.origin_lon],
             [corridor.dest_lat, corridor.dest_lon],
           ];
+    lastPathCoordsRef.current = pathCoords;
 
     // High-contrast road polyline on Voyager map
     L.polyline(pathCoords, {
@@ -189,8 +203,25 @@ export default function RoadMap({
       zIndexOffset: 400,
     }).addTo(group);
 
-    // Clean, staggered low-contrast Stop - (Spot Name) markers with exact center anchors
+    const boundsKey = `${corridor.corridor_id}:${corridor.origin_lat.toFixed(4)}:${corridor.origin_lon.toFixed(4)}:${corridor.dest_lat.toFixed(4)}:${corridor.dest_lon.toFixed(4)}:${selectedStopIds.join(",")}`;
+    const didFit = lastBoundsKeyRef.current !== boundsKey && pathCoords.length >= 2;
+    if (didFit) {
+      fitMapToPath(map, pathCoords);
+      lastBoundsKeyRef.current = boundsKey;
+    }
+
+    // Zoom-aware label decluttering: selected/added stops always stay labeled;
+    // zoomed-out views or dense clusters show crisp dots with hover tooltips.
     const selectedSet = new Set(selectedStopIds);
+    const activeZoom = didFit ? map.getZoom() : mapZoom;
+    const occupiedBoxes: { x: number; y: number }[] = [];
+
+    filteredChargers.forEach((ch) => {
+      if (selectedStationId === ch.station_id || selectedSet.has(ch.station_id)) {
+        occupiedBoxes.push(map.latLngToContainerPoint([ch.lat, ch.lon]));
+      }
+    });
+
     filteredChargers.forEach((ch, idx) => {
       const color = STATE_HEX[ch.truth_state];
       const isAdded = selectedSet.has(ch.station_id);
@@ -199,17 +230,35 @@ export default function RoadMap({
       const spotName = ch.station_name.split(" ").slice(0, 2).join(" ");
       const alignRight = idx % 2 === 0;
 
+      let showLabel = isSelected || isAdded;
+      if (!showLabel && activeZoom >= 9) {
+        const pt = map.latLngToContainerPoint([ch.lat, ch.lon]);
+        const collides = occupiedBoxes.some(
+          (box) => Math.abs(pt.x - box.x) < 118 && Math.abs(pt.y - box.y) < 26
+        );
+        if (!collides) {
+          showLabel = true;
+          occupiedBoxes.push(pt);
+        }
+      }
+
       const labelBg = isAdded
         ? "rgba(2, 132, 199, 0.85)"
         : isSelected
         ? "rgba(15, 23, 42, 0.86)"
-        : "rgba(15, 23, 42, 0.62)";
-      const labelText = isAdded || isSelected ? "#f8fafc" : "rgba(226, 232, 240, 0.82)";
+        : "rgba(15, 23, 42, 0.68)";
+      const labelText = isAdded || isSelected ? "#f8fafc" : "rgba(226, 232, 240, 0.86)";
       const labelBorder = isAdded
         ? "rgba(56, 189, 248, 0.7)"
         : isSelected
         ? "rgba(16, 185, 129, 0.7)"
-        : "rgba(148, 163, 184, 0.28)";
+        : "rgba(148, 163, 184, 0.32)";
+
+      const labelHtml = showLabel
+        ? `<div style="position:absolute;top:50%;${alignRight ? `left:${dotSize + 5}px;` : `right:${dotSize + 5}px;`}transform:translateY(-50%);background:${labelBg};color:${labelText};padding:2px 6px;border-radius:5px;font-size:10px;font-weight:500;white-space:nowrap;border:1px solid ${labelBorder};backdrop-filter:blur(2px);">
+            Stop - ${spotName}
+          </div>`
+        : "";
 
       const icon = L.divIcon({
         className: "",
@@ -217,9 +266,7 @@ export default function RoadMap({
         iconAnchor: [dotSize / 2, dotSize / 2],
         html: `<div style="position:relative;width:${dotSize}px;height:${dotSize}px;cursor:pointer;">
           <div style="width:${dotSize}px;height:${dotSize}px;border-radius:9999px;background:${isAdded ? "#0284c7" : "#ffffff"};border:3px solid ${isAdded ? "#38bdf8" : color};box-shadow:0 1px 5px rgba(15,23,42,0.5);"></div>
-          <div style="position:absolute;top:50%;${alignRight ? `left:${dotSize + 5}px;` : `right:${dotSize + 5}px;`}transform:translateY(-50%);background:${labelBg};color:${labelText};padding:2px 6px;border-radius:5px;font-size:10px;font-weight:500;white-space:nowrap;border:1px solid ${labelBorder};backdrop-filter:blur(2px);">
-            Stop - ${spotName}
-          </div>
+          ${labelHtml}
         </div>`,
       });
 
@@ -227,16 +274,11 @@ export default function RoadMap({
         icon,
         zIndexOffset: isSelected ? 500 : isAdded ? 350 : 120,
       }).addTo(group);
+      if (!showLabel) {
+        marker.bindTooltip(`Stop - ${spotName}`, { direction: "top", offset: [0, -8] });
+      }
       marker.on("click", () => onSelectStation(ch.station_id));
     });
-
-    const boundsKey = `${corridor.corridor_id}:${corridor.origin_lat.toFixed(4)}:${corridor.origin_lon.toFixed(4)}:${corridor.dest_lat.toFixed(4)}:${corridor.dest_lon.toFixed(4)}:${selectedStopIds.join(",")}`;
-    if (lastBoundsKeyRef.current !== boundsKey && pathCoords.length >= 2) {
-      map.invalidateSize();
-      const bounds = L.latLngBounds(pathCoords);
-      map.fitBounds(bounds, { padding: [56, 56], maxZoom: 13 });
-      lastBoundsKeyRef.current = boundsKey;
-    }
   }, [
     hasPlannedRoute,
     corridor,
@@ -245,6 +287,7 @@ export default function RoadMap({
     selectedStopIds,
     selectedStationId,
     originAccuracyM,
+    mapZoom,
     onSelectStation,
   ]);
 
@@ -259,6 +302,12 @@ export default function RoadMap({
       map.off("click", handleClick);
     };
   }, [pickingOnMap, onMapPick]);
+
+  const handleFitRoute = () => {
+    const map = mapRef.current;
+    if (!map) return;
+    fitMapToPath(map, lastPathCoordsRef.current);
+  };
 
   const handleSaveKey = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -348,71 +397,109 @@ export default function RoadMap({
 
       {/* Working Discovery Filter Strip (active when route planned) */}
       {hasPlannedRoute && (
-        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900/60 px-3 py-2 text-xs">
-          <select
-            value={networkFilter}
-            onChange={(e) => setNetworkFilter(e.target.value)}
-            className="rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-200 outline-none"
+        <div className="mb-3 rounded-xl border border-zinc-800 bg-zinc-900/60 px-3 py-2 text-xs">
+          <div className="flex items-center justify-between md:hidden">
+            <button
+              type="button"
+              onClick={() => setFiltersOpen((v) => !v)}
+              className="flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-xs font-medium text-zinc-200"
+            >
+              <span>Filters</span>
+              <span className="text-[10px] text-zinc-400">{filtersOpen ? "▲" : "▼"}</span>
+            </button>
+            <span className="text-xs font-medium tabular-nums text-emerald-300">
+              {filteredChargers.length}/{discoverableChargers.length} shown
+            </span>
+          </div>
+
+          <div
+            className={`${
+              filtersOpen ? "mt-2 flex" : "hidden md:flex"
+            } flex-wrap items-center gap-2`}
           >
-            <option value="ALL">All Networks</option>
-            {networkOptions.map((net) => (
-              <option key={net} value={net}>
-                {net}
-              </option>
-            ))}
-          </select>
+            <select
+              value={networkFilter}
+              onChange={(e) => setNetworkFilter(e.target.value)}
+              className="rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-200 outline-none"
+            >
+              <option value="ALL">All Networks</option>
+              {networkOptions.map((net) => (
+                <option key={net} value={net}>
+                  {net}
+                </option>
+              ))}
+            </select>
 
-          <select
-            value={connectorFilter}
-            onChange={(e) => setConnectorFilter(e.target.value)}
-            className="rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-200 outline-none"
-          >
-            <option value="ALL">All Plugs</option>
-            <option value="CCS2">CCS2 Fast</option>
-            <option value="Type-2">Type-2 AC</option>
-          </select>
+            <select
+              value={connectorFilter}
+              onChange={(e) => setConnectorFilter(e.target.value)}
+              className="rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-200 outline-none"
+            >
+              <option value="ALL">All Plugs</option>
+              <option value="CCS2">CCS2 Fast</option>
+              <option value="Type-2">Type-2 AC</option>
+            </select>
 
-          <select
-            value={minKwFilter}
-            onChange={(e) => setMinKwFilter(Number(e.target.value))}
-            className="rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-200 outline-none"
-          >
-            <option value={0}>Any Speed</option>
-            <option value={30}>30+ kW</option>
-            <option value={60}>60+ kW</option>
-            <option value={100}>100+ kW</option>
-          </select>
+            <select
+              value={minKwFilter}
+              onChange={(e) => setMinKwFilter(Number(e.target.value))}
+              className="rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-200 outline-none"
+            >
+              <option value={0}>Any Speed</option>
+              <option value={30}>30+ kW</option>
+              <option value={60}>60+ kW</option>
+              <option value={100}>100+ kW</option>
+            </select>
 
-          <select
-            value={maxDetourKm}
-            onChange={(e) => setMaxDetourKm(Number(e.target.value))}
-            className="rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-200 outline-none"
-          >
-            <option value={999}>Any Detour</option>
-            <option value={2}>≤ 2 km detour</option>
-            <option value={5}>≤ 5 km detour</option>
-            <option value={12}>≤ 12 km detour</option>
-          </select>
+            <select
+              value={maxDetourKm}
+              onChange={(e) => setMaxDetourKm(Number(e.target.value))}
+              className="rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-200 outline-none"
+            >
+              <option value={999}>Any Detour</option>
+              <option value={2}>≤ 2 km detour</option>
+              <option value={5}>≤ 5 km detour</option>
+              <option value={12}>≤ 12 km detour</option>
+            </select>
 
-          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-200">
-            <input
-              type="checkbox"
-              checked={verifiedOnly}
-              onChange={(e) => setVerifiedOnly(e.target.checked)}
-              className="accent-emerald-400"
-            />
-            <span>Verified Only</span>
-          </label>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-200">
+              <input
+                type="checkbox"
+                checked={verifiedOnly}
+                onChange={(e) => setVerifiedOnly(e.target.checked)}
+                className="accent-emerald-400"
+              />
+              <span>Verified Only</span>
+            </label>
 
-          <span className="ml-auto text-xs font-medium tabular-nums text-emerald-300">
-            {filteredChargers.length}/{discoverableChargers.length} shown
-          </span>
+            <span className="ml-auto hidden text-xs font-medium tabular-nums text-emerald-300 md:inline">
+              {filteredChargers.length}/{discoverableChargers.length} shown
+            </span>
+          </div>
         </div>
       )}
 
       {/* Map Viewport */}
-      <div className={`relative min-h-[400px] flex-1 overflow-hidden rounded-xl border ${pickingOnMap ? "border-sky-400" : "border-zinc-800"}`}>
-        <div ref={containerRef} className={`h-[400px] w-full ${pickingOnMap ? "!cursor-crosshair" : ""}`} />
+      <div
+        className={`relative min-h-[420px] lg:min-h-[490px] flex-1 overflow-hidden rounded-xl border ${
+          pickingOnMap ? "border-sky-400" : "border-zinc-800"
+        }`}
+      >
+        <div
+          ref={containerRef}
+          className={`h-[420px] lg:h-[490px] w-full ${pickingOnMap ? "!cursor-crosshair" : ""}`}
+        />
+        {hasPlannedRoute && !pickingOnMap && (
+          <button
+            type="button"
+            onClick={handleFitRoute}
+            title="Reset zoom to fit the full planned route"
+            className="absolute right-3 top-3 z-[450] flex items-center gap-1.5 rounded-lg border border-zinc-700/90 bg-zinc-950/90 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-100 shadow-lg backdrop-blur transition hover:border-emerald-400/70 hover:text-emerald-200"
+          >
+            <span>⛶</span>
+            <span>Fit Route</span>
+          </button>
+        )}
         {pickingOnMap && (
           <div className="absolute inset-x-4 top-3 z-[500] flex justify-center">
             <div className="flex items-center gap-3 rounded-xl border border-sky-400/70 bg-zinc-950/95 px-4 py-2 text-xs font-medium text-sky-100 shadow-2xl backdrop-blur">

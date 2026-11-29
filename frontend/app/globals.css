@@ -47,3 +47,18 @@ h1, h2, h3, .font-display {
   color: #f4f4f5 !important;
   border: 1px solid #27272a;
 }
+
+.leaflet-tooltip {
+  background: rgba(11, 17, 32, 0.92) !important;
+  color: #f4f4f5 !important;
+  border: 1px solid rgba(63, 63, 70, 0.9) !important;
+  border-radius: 6px !important;
+  font-size: 11px !important;
+  font-weight: 500 !important;
+  padding: 2px 7px !important;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45) !important;
+}
+
+.leaflet-tooltip-top::before {
+  border-top-color: rgba(63, 63, 70, 0.9) !important;
+}

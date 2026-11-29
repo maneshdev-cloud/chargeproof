@@ -13,7 +13,7 @@ import { RuntimeState } from "@/lib/types";
 const RoadMap = dynamic(() => import("@/components/RoadMap"), {
   ssr: false,
   loading: () => (
-    <div className="flex h-[460px] items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-950 text-xs text-zinc-400">
+    <div className="flex h-[420px] lg:h-[490px] items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-950 text-xs text-zinc-400">
       Loading Charge Zone map…
     </div>
   ),
@@ -92,6 +92,15 @@ export default function HomePage() {
     },
     [showToast]
   );
+
+  useEffect(() => {
+    if (!showGmapsModal) return;
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowGmapsModal(false);
+    };
+    window.addEventListener("keydown", handleEscape);
+    return () => window.removeEventListener("keydown", handleEscape);
+  }, [showGmapsModal]);
 
   useEffect(() => {
     let closed = false;
@@ -401,8 +410,14 @@ export default function HomePage() {
 
         {/* GOOGLE MAPS HANDOFF POPUP */}
         {showGmapsModal && state && hasPlannedRoute && (
-          <div className="fixed inset-0 z-[1100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-            <div className="w-full max-w-md rounded-2xl border border-zinc-700 bg-zinc-950 p-5 shadow-2xl">
+          <div
+            onClick={() => setShowGmapsModal(false)}
+            className="fixed inset-0 z-[1100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-2xl border border-zinc-700 bg-zinc-950 p-5 shadow-2xl"
+            >
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <span className="rounded-full border border-sky-400/40 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-sky-200">
@@ -522,13 +537,13 @@ export default function HomePage() {
               </div>
 
               <div className="rounded-2xl border border-zinc-800/90 bg-zinc-950/90 px-4 py-3.5">
-                <p className="text-xs font-medium text-zinc-400">Verified Pit Stops</p>
+                <p className="text-xs font-medium text-zinc-400">Selected Stops</p>
                 <p className="mt-1.5 font-display text-2xl font-bold tabular-nums text-white">
                   {hasPlannedRoute ? state.trip_plan.pit_stops_count : "—"}
                 </p>
                 <p className="mt-0.5 text-xs text-zinc-400">
                   {hasPlannedRoute
-                    ? `${state.trip_plan.verified_along_route_count ?? 0} ready along route`
+                    ? `${state.trip_plan.verified_along_route_count ?? 0} verified on route`
                     : "None added yet"}
                 </p>
               </div>
@@ -587,6 +602,8 @@ export default function HomePage() {
                   station={activeStation}
                   connectors={state.connectors}
                   batteryKwh={state.trip_plan.battery_kwh}
+                  startSoc={state.trip_plan.start_soc}
+                  effectiveRangeKm={state.trip_plan.effective_range_km}
                   discoverableCharger={activeDiscoverable}
                   preferredStationIds={state.preferred_station_ids ?? []}
                   selectedStopIds={state.selected_stop_ids ?? []}

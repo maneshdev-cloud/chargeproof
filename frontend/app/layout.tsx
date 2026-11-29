@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 
@@ -13,6 +13,12 @@ const jakarta = Plus_Jakarta_Sans({
   subsets: ["latin"],
   display: "swap",
 });
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+};
 
 export const metadata: Metadata = {
   title: "ChargeProof – Powered by Condense | EV Charger Liveware and Trip Planner",
@@ -30,7 +36,7 @@ export default function RootLayout({
       lang="en"
       className={`${inter.variable} ${jakarta.variable} dark h-full antialiased`}
     >
-      <body className="min-h-full bg-[#050811] font-sans text-zinc-100">{children}</body>
+      <body className="min-h-full overflow-x-hidden bg-[#050811] font-sans text-zinc-100">{children}</body>
     </html>
   );
 }

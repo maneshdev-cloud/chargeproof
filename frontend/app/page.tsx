@@ -901,6 +901,10 @@ export default function HomePage() {
     discoverableChargers.find((c) => c.station_id === selectedStationId) ?? null;
 
   const handleSelectNav = (tab: RailNavTab) => {
+    if (tab === activeNav && (tab === "search" || tab === "directions")) {
+      setDrawerOpen((o) => !o);
+      return;
+    }
     setActiveNav(tab);
     if (tab === "search" || tab === "directions") {
       setDrawerOpen(true);
@@ -914,7 +918,7 @@ export default function HomePage() {
     <div className="min-h-screen bg-[#050811] text-zinc-100">
       {/* TOAST */}
       {toast && (
-        <div className="fixed bottom-16 right-5 z-[1100] rounded-xl border border-emerald-400/60 bg-[#0a101d]/95 px-4 py-2.5 text-xs font-semibold text-emerald-200 shadow-2xl backdrop-blur">
+        <div className="fixed inset-x-3 bottom-20 z-[1100] rounded-xl border border-emerald-400/60 bg-[#0a101d]/95 px-4 py-2.5 text-center text-xs font-semibold text-emerald-200 shadow-2xl backdrop-blur md:inset-x-auto md:bottom-16 md:right-5 md:text-left">
           {toast}
         </div>
       )}
@@ -1000,7 +1004,7 @@ export default function HomePage() {
         </div>
       ) : (
         <>
-          <div className="relative h-screen min-h-[640px] w-full overflow-hidden bg-[#050811]">
+          <div className="relative h-[100dvh] min-h-[560px] w-full overflow-hidden bg-[#050811] md:h-screen md:min-h-[640px]">
             {/* FLOATING UNIFIED LEFT COCKPIT (Rail + Connected Drawer) */}
             <MapSidebar
               activeNav={activeNav}
@@ -1060,7 +1064,7 @@ export default function HomePage() {
             {/* FULL-VIEWPORT DARK MAP CANVAS + SECONDARY WORKSPACES */}
             <main className="flex h-full w-full flex-col overflow-hidden bg-[#050811]">
               {errorMsg && (
-                <div className="shrink-0 border-b border-rose-500/40 bg-rose-950/50 px-4 py-1.5 pl-[244px] text-xs text-rose-200">
+                <div className="shrink-0 border-b border-rose-500/40 bg-rose-950/50 px-4 py-1.5 pl-3 text-xs text-rose-200 md:pl-[244px]">
                   {errorMsg}
                 </div>
               )}
@@ -1127,7 +1131,7 @@ export default function HomePage() {
                   />
                 </div>
               ) : (
-                <div className="flex-1 overflow-y-auto py-6 pl-[244px] pr-6 space-y-5">
+                <div className="flex-1 overflow-y-auto space-y-5 px-3 pt-14 pb-24 md:py-6 md:pl-[244px] md:pr-6">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
                     <div>
                       <h1 className="text-lg font-bold text-white">
@@ -1206,7 +1210,7 @@ export default function HomePage() {
               BELOW-THE-HERO SCROLLABLE DETAILS (Gated until a route is planned)
               ===================================================================== */}
           {isMapWorkspace && (
-            <section className="border-t border-white/10 bg-[#050811] px-6 py-8">
+            <section className="border-t border-white/10 bg-[#050811] px-3 py-6 pb-24 md:px-6 md:py-8">
               <div className="mx-auto max-w-[1440px] space-y-8">
                 {!hasPlannedRoute ? (
                   <div className="space-y-4">

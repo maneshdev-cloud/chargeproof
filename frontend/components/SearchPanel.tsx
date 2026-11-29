@@ -232,7 +232,7 @@ export function SearchPanel({
   const activeCatDef = DISCOVERY_TILES.find((c) => c.id === activeCategory);
 
   return (
-    <div className="flex h-full min-h-0 max-h-[calc(100vh-26px)] flex-col justify-between p-4">
+    <div className="flex h-full min-h-0 max-h-[58dvh] flex-col justify-between p-3 md:max-h-[calc(100vh-26px)] md:p-4">
       <div className="flex min-h-0 flex-1 flex-col">
         {/* Header */}
         <div className="mb-3 flex items-center justify-between">

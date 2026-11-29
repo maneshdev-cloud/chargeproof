@@ -635,7 +635,7 @@ export function DemoModeWorkspace({
         <div className="lg:col-span-8 rounded-2xl border border-white/12 bg-[#0b111e] p-3 shadow-xl">
           <div
             ref={mapContainerRef}
-            className="h-[430px] w-full overflow-hidden rounded-xl border border-white/10"
+            className="h-[300px] w-full overflow-hidden rounded-xl border border-white/10 sm:h-[380px] md:h-[430px]"
           />
         </div>
 

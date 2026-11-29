@@ -86,9 +86,10 @@ const STATE_HEX: Record<TruthState, string> = {
 function fitMapToPath(map: L.Map, coords: [number, number][], drawerOpen = true) {
   if (coords.length < 2) return;
   map.invalidateSize();
+  const isMobile = typeof window !== "undefined" && window.innerWidth < 768;
   map.fitBounds(L.latLngBounds(coords), {
-    paddingTopLeft: [drawerOpen ? 610 : 248, 68],
-    paddingBottomRight: [72, 128],
+    paddingTopLeft: isMobile ? [20, 56] : [drawerOpen ? 610 : 248, 68],
+    paddingBottomRight: isMobile ? [20, drawerOpen ? 290 : 120] : [72, 128],
     maxZoom: 13,
   });
 }
@@ -318,9 +319,10 @@ export default function RoadMap({
       if (pts.length === 1) {
         map.setView(pts[0], 11, { animate: true });
       } else {
+        const isMobile = typeof window !== "undefined" && window.innerWidth < 768;
         map.fitBounds(L.latLngBounds(pts), {
-          paddingTopLeft: [drawerOpen ? 610 : 248, 68],
-          paddingBottomRight: [72, 128],
+          paddingTopLeft: isMobile ? [20, 56] : [drawerOpen ? 610 : 248, 68],
+          paddingBottomRight: isMobile ? [20, drawerOpen ? 290 : 120] : [72, 128],
           maxZoom: 12,
         });
       }
@@ -580,9 +582,9 @@ export default function RoadMap({
         onSaveGmapsKey={onSaveGmapsKey}
       />
 
-      {/* Live Simulated Tracking HUD (Spacious 2-Row Card Under Top-Right Controls) */}
+      {/* Live Simulated Tracking HUD (Spacious 2-Row Card: Mobile Top-Width / Desktop Top-Right) */}
       {navState.active && (
-        <div className="absolute right-3 top-16 z-[460] flex w-[390px] max-w-[calc(100vw-250px)] flex-col gap-2">
+        <div className="absolute inset-x-2 top-14 z-[460] flex w-auto flex-col gap-2 md:inset-x-auto md:right-3 md:top-16 md:w-[390px] md:max-w-[calc(100vw-250px)]">
           <div
             className={`rounded-2xl border bg-[#0b1322]/94 px-4 py-3 text-xs shadow-2xl backdrop-blur-md ${
               navState.chargingAt ? "border-sky-400/65" : "border-emerald-400/50"
@@ -759,8 +761,8 @@ export default function RoadMap({
       {/* Picking A/B on Map Banner */}
       {pickingOnMap && (
         <div
-          className={`pointer-events-none absolute right-16 top-16 z-[500] flex justify-center ${
-            drawerOpen ? "left-[608px]" : "left-[244px]"
+          className={`pointer-events-none absolute left-2 right-2 top-14 z-[500] flex justify-center md:top-16 md:right-16 ${
+            drawerOpen ? "md:left-[608px]" : "md:left-[244px]"
           }`}
         >
           <div className="pointer-events-auto flex items-center gap-3 rounded-xl border border-sky-400/70 bg-[#0b1322]/95 px-4 py-2 text-xs font-medium text-sky-100 shadow-2xl backdrop-blur">
@@ -784,8 +786,8 @@ export default function RoadMap({
       {/* Subtle Initial Prompt Before Route is Planned */}
       {!hasPlannedRoute && !pickingOnMap && !searchActive && (
         <div
-          className={`pointer-events-none absolute bottom-28 right-16 z-[440] flex justify-center transition-all duration-300 ${
-            drawerOpen ? "left-[608px]" : "left-[244px]"
+          className={`pointer-events-none absolute bottom-[72px] left-2 right-12 z-[440] justify-center transition-all duration-300 md:bottom-28 md:flex md:right-16 ${
+            drawerOpen ? "hidden md:left-[608px]" : "flex md:left-[244px]"
           }`}
         >
           <div className="rounded-xl border border-white/20 bg-[#0b1222]/85 px-4 py-2 text-center text-xs text-zinc-200 shadow-2xl backdrop-blur-md">

@@ -483,7 +483,7 @@ export function DirectionsPanel({
     const rangeCritical = estDestSoc < 5;
 
     return (
-      <div className="flex h-full min-h-0 max-h-[calc(100vh-26px)] flex-col p-4">
+      <div className="flex h-full min-h-0 max-h-[58dvh] flex-col p-3 md:max-h-[calc(100vh-26px)] md:p-4">
         {/* Header Bar */}
         <div className="mb-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -588,21 +588,21 @@ export function DirectionsPanel({
         </div>
 
         {/* 3 Bordered Key Metrics */}
-        <div className="mb-3 grid grid-cols-3 gap-2 text-center">
+        <div className="mb-3 grid grid-cols-3 gap-1.5 text-center sm:gap-2">
           <div className="rounded-xl border border-white/15 bg-[#0e1628] py-2 px-1.5">
-            <p className="text-base font-bold tabular-nums text-white">
+            <p className="text-sm font-bold tabular-nums text-white sm:text-base">
               ₹{Math.round(tripPlan.total_fare_inr)}
             </p>
             <p className="text-[10px] font-medium text-zinc-400">Est. Charging Fare</p>
           </div>
           <div className="rounded-xl border border-emerald-400/25 bg-[#0e1a24] py-2 px-1.5">
-            <p className="text-base font-bold tabular-nums text-emerald-300">
+            <p className="text-sm font-bold tabular-nums text-emerald-300 sm:text-base">
               ₹{Math.round(tripPlan.wallet_waste_avoided_inr)}
             </p>
             <p className="text-[10px] font-medium text-zinc-400">Money Saved</p>
           </div>
           <div className="rounded-xl border border-cyan-400/25 bg-[#0e172a] py-2 px-1.5">
-            <p className="text-base font-bold tabular-nums text-cyan-300">
+            <p className="text-sm font-bold tabular-nums text-cyan-300 sm:text-base">
               {stopsCount} {stopsCount === 1 ? "Stop" : "Stops"}
             </p>
             <p className="text-[10px] font-medium text-zinc-400">Selected Stops</p>
@@ -676,7 +676,7 @@ export function DirectionsPanel({
   // STAGE 1 & STAGE 2: CHARGEPROOF CORRIDOR ROUTE BUILDER
   // =========================================================================
   return (
-    <div className="flex h-full flex-col p-4">
+    <div className="flex h-full min-h-0 max-h-[58dvh] flex-col p-3 md:max-h-[calc(100vh-26px)] md:p-4">
       {/* Header */}
       <div className="mb-3 flex items-center justify-between">
         <div>
@@ -766,7 +766,7 @@ export function DirectionsPanel({
             setOpenMenu(null);
           }
         }}
-        className="flex min-h-0 flex-1 flex-col overflow-y-auto pr-0.5"
+        className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-4 pr-0.5"
       >
         {/* Waypoints Builder Card (Distinct A / S1 / B Tags) */}
         <div className="relative rounded-xl border border-white/15 bg-[#0e1628] divide-y divide-white/10">

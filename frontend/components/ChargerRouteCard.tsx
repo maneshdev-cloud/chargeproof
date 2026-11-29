@@ -89,7 +89,7 @@ export function ChargerRouteCard({
           </p>
         </div>
 
-        <div className="flex w-[124px] shrink-0 flex-col justify-between gap-1">
+        <div className="flex w-[108px] shrink-0 flex-col justify-between gap-1 sm:w-[124px]">
           {facilities.length > 0 ? (
             facilities.map((am) => (
               <span

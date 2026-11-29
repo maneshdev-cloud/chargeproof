@@ -128,10 +128,72 @@ export function MapSidebar({
     (c) => c.truth_state === "VERIFIED_AVAILABLE"
   ).length;
 
+  const isMapWorkspace = activeNav === "search" || activeNav === "directions";
+
   return (
-    <aside className="pointer-events-auto absolute left-3 top-3 z-[470] flex max-h-[calc(100vh-24px)] select-none overflow-hidden rounded-2xl border border-white/15 bg-[#070d1a]/78 shadow-[0_24px_64px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-xl">
-      {/* FAR-LEFT CHARGEPROOF TELEMETRY RAIL */}
-      <div className="flex w-[220px] shrink-0 flex-col justify-between overflow-y-auto bg-[#060b16]/45 p-2.5">
+    <>
+      {/* PHONE TOP-LEFT COMPACT BRAND & DRAWER TOGGLE */}
+      <button
+        type="button"
+        onClick={() => {
+          if (!isMapWorkspace) {
+            onSelectNav("directions");
+          } else {
+            onToggleDrawer();
+          }
+        }}
+        className="absolute left-2 top-2.5 z-[465] flex h-8 items-center gap-1.5 rounded-xl border border-white/15 bg-[#080d18]/88 px-2.5 text-xs font-bold text-white shadow-xl backdrop-blur-md transition hover:border-emerald-400/50 md:hidden"
+      >
+        <Zap className="h-3.5 w-3.5 text-emerald-400" strokeWidth={2.3} />
+        <span>ChargeProof</span>
+        {isMapWorkspace && (
+          <PanelLeft className="ml-0.5 h-3.5 w-3.5 text-zinc-400" strokeWidth={2} />
+        )}
+      </button>
+
+      {/* UNIFIED FLOATING COCKPIT (Phone: Bottom Sheet + Dock | Desktop: Left Rail + Drawer) */}
+      <aside className="pointer-events-auto absolute bottom-2 inset-x-2 z-[470] flex max-h-[82dvh] flex-col-reverse select-none overflow-hidden rounded-2xl border border-white/15 bg-[#070d1a]/88 shadow-[0_24px_64px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-xl md:bottom-auto md:inset-x-auto md:left-3 md:top-3 md:max-h-[calc(100vh-24px)] md:flex-row">
+        {/* PHONE COMPACT 5-TAB BOTTOM BAR */}
+        <nav className="grid grid-cols-5 gap-1 border-t border-white/12 bg-[#060b16]/80 p-1.5 md:hidden">
+          {[
+            { id: "directions" as RailNavTab, label: "Route", icon: Route, badge: 0 },
+            { id: "search" as RailNavTab, label: "Search", icon: Search, badge: 0 },
+            {
+              id: "chargers" as RailNavTab,
+              label: "Health",
+              icon: Activity,
+              badge: hasPlannedRoute ? atRiskCount : 0,
+            },
+            { id: "condense" as RailNavTab, label: "Benchmark", icon: BarChart3, badge: 0 },
+            { id: "demo" as RailNavTab, label: "Demo", icon: Car, badge: 0 },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const active = activeNav === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => onSelectNav(tab.id)}
+                className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl border py-1.5 text-[10px] font-semibold transition ${
+                  active
+                    ? "border-emerald-400/55 bg-emerald-500/18 text-emerald-200"
+                    : "border-transparent text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" strokeWidth={2.1} />
+                <span className="truncate">{tab.label}</span>
+                {tab.badge > 0 && (
+                  <span className="absolute right-1.5 top-1 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-rose-500 px-1 text-[8px] font-bold text-white">
+                    {tab.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* DESKTOP FAR-LEFT CHARGEPROOF TELEMETRY RAIL */}
+        <div className="hidden w-[220px] shrink-0 flex-col justify-between overflow-y-auto bg-[#060b16]/45 p-2.5 md:flex">
         <div>
           {/* Top Brand + Live CTF Status */}
           <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-white/12 bg-[#0b1222]/80 px-2.5 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
@@ -340,9 +402,9 @@ export function MapSidebar({
         </button>
       </div>
 
-      {/* EXPANDABLE CONNECTED MIDDLE COCKPIT DRAWER */}
+      {/* EXPANDABLE CONNECTED COCKPIT DRAWER (Phone Bottom Sheet / Desktop Middle Drawer) */}
       {showMiddleDrawer && (
-        <div className="flex max-h-[calc(100vh-24px)] w-[368px] shrink-0 flex-col border-l border-white/12 bg-[#091020]/55">
+        <div className="flex max-h-[58dvh] w-full shrink-0 flex-col border-white/12 bg-[#091020]/65 md:max-h-[calc(100vh-24px)] md:w-[368px] md:border-l">
           {activeNav === "search" && (
             <SearchPanel
               hasPlannedRoute={hasPlannedRoute}
@@ -393,5 +455,6 @@ export function MapSidebar({
         </div>
       )}
     </aside>
+    </>
   );
 }

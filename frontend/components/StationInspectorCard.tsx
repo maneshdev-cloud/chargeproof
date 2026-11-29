@@ -95,7 +95,7 @@ export function StationInspectorCard({
   return (
     <div className="flex h-full flex-col justify-between gap-3 rounded-2xl border border-zinc-800/90 bg-zinc-950/90 p-4 shadow-xl">
       <div>
-        <div className="flex items-start justify-between gap-2">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <p className="text-xs font-medium text-zinc-400">
               {station.operator} • Km {discoverableCharger?.km_along_route ?? station.km_from_origin.toFixed(0)}

@@ -157,7 +157,7 @@ export function ChoreographyDock({
                     )}
                   </div>
 
-                  <div className="flex flex-col items-end gap-1.5 text-right">
+                  <div className="flex w-full flex-row items-center justify-between gap-2 border-t border-white/10 pt-2 sm:w-auto sm:flex-col sm:items-end sm:border-t-0 sm:pt-0 sm:text-right">
                     <p className="text-sm font-semibold tabular-nums text-emerald-300">
                       ₹{ch.tariff_inr_per_kwh}/kWh
                     </p>
